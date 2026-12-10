@@ -114,16 +114,31 @@ uint16_t win_coord_system() { return g_coord ? g_coord : 108; }
 HLE(WinSetCoordinateSystem) { uint16_t old = g_coord; g_coord = (uint16_t)a[0]; return old; }
 HLE(WinGetCoordinateSystem) { return g_coord; }
 HLE(WinScreenMode) {
-    // winScreenModeGet* (0, 1) / Set (2) / GetSupported...
+    // WinScreenModeOperation: GetDefaults 0, Get 1, SetToDefaults 2, Set 3,
+    // GetSupportedDepths 4, GetSupportsColor 5. Arguments: widthP, heightP, depthP, enableColorP.
     uint32_t op = a[0] & 0xFF;
-    if (op <= 1 || op == 3) {
-        bool portrait = g_orientation == 1 || g_orientation == 3;
-        if (a[1]) w32(a[1], portrait ? 320 : 480);
-        if (a[2]) w32(a[2], portrait ? 480 : 320);
-        if (a[3]) w32(a[3], 16);
-        if (a[4]) w8(a[4], 1);
+    bool portrait = g_orientation == 1 || g_orientation == 3;
+    uint32_t w = portrait ? 320 : 480, h = portrait ? 480 : 320;
+    const uint32_t depths = 0x8000 | 0x80 | 0x8 | 0x2 | 0x1;   // bit (depth - 1): 16, 8, 4, 2, 1
+    switch (op) {
+        case 0: case 1:
+            if (a[1]) w32(a[1], w);
+            if (a[2]) w32(a[2], h);
+            if (a[3]) w32(a[3], 16);
+            if (a[4]) w8(a[4], 1);
+            return 0;
+        case 2: return 0;
+        case 3: {   // Set: inputs only. The screen size is fixed (native or standard coordinates).
+            uint32_t sw = a[1] ? r32(a[1]) : w, sh = a[2] ? r32(a[2]) : h, d = a[3] ? r32(a[3]) : 16;
+            bool ok = (sw == w || sw == w * 2 / 3) && (sh == h || sh == h * 2 / 3) &&
+                      d >= 1 && d <= 16 && (depths & (1u << (d - 1)));
+            if (!ok) LOG("WinScreenMode: cannot set %u x %u, depth %u", sw, sh, d);
+            return ok ? 0 : sysErrParamErr;
+        }
+        case 4: if (a[3]) w32(a[3], depths); return 0;
+        case 5: if (a[4]) w8(a[4], 1); return 0;
     }
-    return 0;
+    return sysErrParamErr;
 }
 HLE(WinScreenGetAttribute) {
     // winScreenWidth 0, Height 1, RowBytes 2, Depth 3, AllDepths 4, Density 5, PixelFormat 6, Resolution 7

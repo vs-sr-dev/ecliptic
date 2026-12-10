@@ -350,7 +350,11 @@ TRAP68(0xA470, PinsDispatch) {
 
 TRAP68(0xA33E, WinScreenMode) {
     uint8_t op = p.b(); uint32_t wP = p.l(), hP = p.l(), dP = p.l(), cP = p.l();
-    Scratch t;
+    Scratch t;   // the ARM side reads the inputs (Set, GetSupported*) in host byte order
+    if (wP) w32(t.at(0), rb32(wP));
+    if (hP) w32(t.at(1), rb32(hP));
+    if (dP) w32(t.at(2), rb32(dP));
+    if (cP) w8(t.at(3), r8(cP));
     uint32_t r = arm("WinScreenMode", {op, wP ? t.at(0) : 0, hP ? t.at(1) : 0, dP ? t.at(2) : 0, cP ? t.at(3) : 0});
     if (op == 0 || op == 1 || op == 4 || op == 5) { t.out32(0, wP); t.out32(1, hP); t.out32(2, dP); t.out8(3, cP); }
     return r;
