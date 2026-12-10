@@ -1,7 +1,7 @@
 // Palm OS Font Manager with the device's own fonts: the ROM's 'afti' table maps FontIDs to
 // 'afnx' resources (Latin Locale Module, Boot). Fonts are FontType v1 or extended v2 with one
-// bitmap strike per density (72 and 144 dpi on the Zodiac); text on the 1.5x screen is sampled
-// from the densest strike. Metrics are returned in the active coordinate system.
+// bitmap strike per density (72 and 144 dpi on the Zodiac); text on the 144 dpi screen uses the
+// densest strike (1:1 for 144). Metrics are returned in the active coordinate system.
 #include "font.h"
 #include "palmos.h"
 #include <map>
@@ -117,7 +117,7 @@ int height1x() { const Font& f = cur(); return f.valid ? f.rectHeight : 11; }
 void draw(Surface* s, int nx, int ny, const std::string& text, uint16_t fg, uint16_t bg, bool paint_bg) {
     const Font& f = cur();
     if (!s || !f.valid) return;
-    const int native = 108, sd = f.strikeDensity;
+    const int native = 144, sd = f.strikeDensity;
     int rowBytes = f.rowWords * 2 * sd / 72;
     int h = f.rectHeight * native / 72;
     int pen1x = 0;

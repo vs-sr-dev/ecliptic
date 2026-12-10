@@ -20,7 +20,7 @@ std::vector<DrawState> stack;
 uint32_t draw_window = 0;
 
 // Standard/native coordinates -> display pixels.
-int px(int v) { int c = win_coord_system(); return c == 108 ? v : v * 108 / c; }
+int px(int v) { int c = win_coord_system(); return c == 144 ? v : v * 144 / c; }   // 144 dpi screen
 
 uint16_t color565(uint8_t index) { return gfx::packed_to_565(gfx::palm_index_rgb(index)); }
 

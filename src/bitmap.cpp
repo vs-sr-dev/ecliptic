@@ -136,7 +136,8 @@ std::vector<uint8_t> unpack(const Bmp& b) {
     return out;
 }
 
-// Choose the best member of a bitmap family: deepest colour, preferring 1.5x density (Zodiac native).
+// Choose the best member of a bitmap family: deepest colour, preferring double density (the
+// Zodiac's native 144 dpi), then 1.5x, then low density.
 bool pick(uint32_t p, Bmp& best) {
     bool found = false;
     int score_best = -1;
@@ -144,7 +145,7 @@ bool pick(uint32_t p, Bmp& best) {
         Bmp b;
         if (!parse(p, b)) break;
         if (!b.dummy && b.w > 0 && b.h > 0) {
-            int score = b.depth * 10 + (b.density == 108 ? 5 : b.density == 72 ? 2 : 1);
+            int score = b.depth * 10 + (b.density == 144 ? 5 : b.density == 108 ? 3 : b.density == 72 ? 2 : 1);
             if (score > score_best) { score_best = score; best = b; found = true; }
         }
         if (!b.next || b.next == p) break;

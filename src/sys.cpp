@@ -80,9 +80,14 @@ static int g_orientation = 2;   // landscape
 void post_display_changed(int w, int h);
 static uint16_t g_coord = 72;
 static bool portrait() { return g_orientation == 1 || g_orientation == 3; }
-// Display size in the current coordinate system (native = 1.5x the standard 72 dpi grid).
-static int disp_w() { int n = portrait() ? 320 : 480; return g_coord == 72 ? n * 2 / 3 : n; }
-static int disp_h() { int n = portrait() ? 480 : 320; return g_coord == 72 ? n * 2 / 3 : n; }
+// The Zodiac screen is double density (144 dpi): the 1.1 ROM's WinGetSupportedDensity (Boot 804
+// -> DAL 205, 0x2008bd1c) lists only 72 and 144, and games ship 144 dpi bitmaps. 480x320 native
+// pixels are 240x160 standard coordinates.
+constexpr int kNativeDensity = 144;
+static int coord() { return g_coord ? g_coord : kNativeDensity; }
+// Display size in the current coordinate system.
+static int disp_w() { int n = portrait() ? 320 : 480; return n * coord() / kNativeDensity; }
+static int disp_h() { int n = portrait() ? 480 : 320; return n * coord() / kNativeDensity; }
 static void display_changed() { post_display_changed(disp_w(), disp_h()); }
 HLE(SysSetOrientation) {
     g_orientation = (int)(a[0] & 0xFFFF);
@@ -109,34 +114,40 @@ HLE(WinGetBounds) {
     return 0;
 }
 HLE(WinSetBounds) { return 0; }
-// Effective coordinate density: kCoordinatesNative (0) is the Zodiac's 1.5x density.
-uint16_t win_coord_system() { return g_coord ? g_coord : 108; }
+// Effective coordinate density: kCoordinatesNative (0) is the Zodiac's double density.
+uint16_t win_coord_system() { return (uint16_t)coord(); }
 HLE(WinSetCoordinateSystem) { uint16_t old = g_coord; g_coord = (uint16_t)a[0]; return old; }
 HLE(WinGetCoordinateSystem) { return g_coord; }
+// As the 1.1 ROM (Boot export 773, 0x2006c66e). WinScreenModeOperation: GetDefaults 0, Get 1,
+// SetToDefaults 2, Set 3, GetSupportedDepths 4, GetSupportsColor 5; arguments widthP, heightP,
+// depthP, enableColorP. The Gets report the size in the active coordinate system; Set ignores
+// width and height and only checks the depth and the colour flag.
 HLE(WinScreenMode) {
-    // WinScreenModeOperation: GetDefaults 0, Get 1, SetToDefaults 2, Set 3,
-    // GetSupportedDepths 4, GetSupportsColor 5. Arguments: widthP, heightP, depthP, enableColorP.
     uint32_t op = a[0] & 0xFF;
-    bool portrait = g_orientation == 1 || g_orientation == 3;
-    uint32_t w = portrait ? 320 : 480, h = portrait ? 480 : 320;
     const uint32_t depths = 0x8000 | 0x80 | 0x8 | 0x2 | 0x1;   // bit (depth - 1): 16, 8, 4, 2, 1
+    auto supported = [&](uint32_t d) { return d >= 1 && d <= 16 && (depths & (1u << (d - 1))); };
     switch (op) {
         case 0: case 1:
-            if (a[1]) w32(a[1], w);
-            if (a[2]) w32(a[2], h);
+            if (a[1]) w32(a[1], (uint32_t)disp_w());
+            if (a[2]) w32(a[2], (uint32_t)disp_h());
             if (a[3]) w32(a[3], 16);
             if (a[4]) w8(a[4], 1);
             return 0;
         case 2: return 0;
-        case 3: {   // Set: inputs only. The screen size is fixed (native or standard coordinates).
-            uint32_t sw = a[1] ? r32(a[1]) : w, sh = a[2] ? r32(a[2]) : h, d = a[3] ? r32(a[3]) : 16;
-            bool ok = (sw == w || sw == w * 2 / 3) && (sh == h || sh == h * 2 / 3) &&
-                      d >= 1 && d <= 16 && (depths & (1u << (d - 1)));
-            if (!ok) LOG("WinScreenMode: cannot set %u x %u, depth %u", sw, sh, d);
+        case 3: {
+            uint32_t d = a[3] ? r32(a[3]) : 16;
+            bool ok = supported(d) && (!a[4] || r8(a[4]) == 1);
+            if (!ok) LOG("WinScreenMode: cannot set depth %u, colour %u", d, a[4] ? r8(a[4]) : 1);
             return ok ? 0 : sysErrParamErr;
         }
-        case 4: if (a[3]) w32(a[3], depths); return 0;
-        case 5: if (a[4]) w8(a[4], 1); return 0;
+        case 4:
+            if (!a[3]) return sysErrParamErr;
+            w32(a[3], depths);
+            return 0;
+        case 5:
+            if (!a[4] || (a[3] && !supported(r32(a[3])))) return sysErrParamErr;
+            w8(a[4], 1);
+            return 0;
     }
     return sysErrParamErr;
 }
@@ -150,9 +161,9 @@ HLE(WinScreenGetAttribute) {
         case 2: v = (portrait ? 320 : 480) * 2; break;
         case 3: v = 16; break;
         case 4: v = 0x8000 | 0x80 | 0x8 | 0x2 | 0x1; break;
-        case 5: v = 108; break;   // kDensityOneAndAHalf
+        case 5: v = kNativeDensity; break;   // kDensityDouble
         case 6: v = 3; break;     // pixelFormat565LE
-        case 7: v = 108; break;
+        case 7: v = kNativeDensity; break;
     }
     if (a[1]) w32(a[1], v);
     return 0;

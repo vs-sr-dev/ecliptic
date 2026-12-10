@@ -110,11 +110,14 @@ own epilogue (`0x200995E4`). See `kRomEntries` in `src/rom.cpp`.
 ## Window Manager and fonts
 
 `src/win.cpp` keeps the draw state (indexed and RGB colours, draw mode, push/pop) and draws onto
-the Palm display surface; coordinates follow `WinSetCoordinateSystem` (`kCoordinatesNative` = 108
-dpi on the Zodiac). `src/font.cpp` uses the device's fonts: the ROM's `afti` #32000 maps FontIDs
-to `afnx` resources (Latin Locale Module: std, bold, large, largeBold; Boot: symbol fonts). They
-are little-endian extended fonts with a 72 and a 144 dpi strike; text on the 1.5x screen is
-sampled from the 144 dpi strike. The offset/width table holds `{offset, width}` byte pairs.
+the Palm display surface; coordinates follow `WinSetCoordinateSystem` (`kCoordinatesNative` = 144
+dpi on the Zodiac, so the 480x320 screen is 240x160 in standard coordinates). The density comes
+from the 1.1 ROM: `WinGetSupportedDensity` (Boot export 804) calls DAL export 205 (`0x2008bd1c`),
+which lists only 72 and 144, and `WinScreenGetAttribute` (Boot 809) reads the screen bitmap's
+density; games ship 144 dpi bitmaps. `src/font.cpp` uses the device's fonts: the ROM's `afti`
+#32000 maps FontIDs to `afnx` resources (Latin Locale Module: std, bold, large, largeBold; Boot:
+symbol fonts). They are little-endian extended fonts with a 72 and a 144 dpi strike; text is
+drawn 1:1 from the 144 dpi strike. The offset/width table holds `{offset, width}` byte pairs.
 
 ## Notable HLE behaviours (all verified against games)
 
