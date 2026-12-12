@@ -20,6 +20,8 @@ target_link_directories(ecliptic PRIVATE ${SDL2_LIBRARY_DIRS} ${UNICORN_LIBRARY_
 target_link_libraries(ecliptic PRIVATE ${SDL2_IMAGE_LIBRARIES} ${SDL2_LIBRARIES} ${UNICORN_LIBRARIES} ZLIB::ZLIB)
 if(WIN32)
   target_link_libraries(ecliptic PRIVATE winmm)
+else()
+  target_compile_definitions(ecliptic PRIVATE _stricmp=strcasecmp _strnicmp=strncasecmp _fseeki64=fseeko _ftelli64=ftello)
 endif()
 target_compile_options(ecliptic PRIVATE -Wall -Wno-unused-parameter -Wno-unused-function)
 target_compile_definitions(ecliptic PRIVATE SDL_MAIN_HANDLED)

@@ -140,6 +140,32 @@ static uint32_t scripted_keys() {
     return (t % g.opt.key_interval) < 150 ? seq[i] : 0;
 }
 
+// --pen: the pen is down at (x, y) from START to END ms. Returns false outside every press.
+static bool scripted_pen(int16_t* x, int16_t* y) {
+    struct Press { uint32_t start, end; int16_t x, y; };
+    static std::vector<Press> seq;
+    static bool parsed = false;
+    if (!parsed) {
+        parsed = true;
+        const char* at = g.opt.pen.c_str();
+        while (*at) {
+            unsigned s, e; int px, py, used = 0;
+            if (sscanf(at, "%u:%u:%d:%d%n", &s, &e, &px, &py, &used) != 4 || used < 1) {
+                LOG("--pen: cannot parse \"%s\"", at);
+                break;
+            }
+            if (e > s && px >= 0 && py >= 0) seq.push_back({s, e, (int16_t)px, (int16_t)py});
+            at += used;
+            if (*at != ',') break;
+            at++;
+        }
+    }
+    uint32_t t = now_ms();
+    for (auto& p : seq)
+        if (t >= p.start && t < p.end) { *x = p.x; *y = p.y; return true; }
+    return false;
+}
+
 bool host_pump() {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
@@ -165,6 +191,10 @@ bool host_pump() {
         g_input.pen_y = (int16_t)ly;
     }
     g_input.pen_down = g_mouse_down;
+    if (!g.opt.pen.empty()) {
+        int16_t sx, sy;
+        if (scripted_pen(&sx, &sy)) { g_input.pen_x = sx; g_input.pen_y = sy; g_input.pen_down = true; }
+    }
     g_input.keys = g_kbd_keys | scripted_keys();
     uint32_t k = g_input.keys;
     g_input.joy_x = (k & 0x00040000) ? -0x7fff : (k & 0x00080000) ? 0x7fff : 0;

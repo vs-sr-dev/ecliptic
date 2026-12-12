@@ -12,7 +12,11 @@ using namespace layout;
 
 bool ftr_get(uint32_t creator, uint16_t num, uint32_t* v);   // sys.cpp
 void ftr_set(uint32_t creator, uint16_t num, uint32_t v);
+void palm_queue_form(uint16_t form);
+namespace gfx { uint32_t palm_index_rgb(int index); }
 uint32_t ui_display_window();                              // evt.cpp
+
+uint32_t classic_form_callback(uint32_t event);
 
 namespace {
 
@@ -103,7 +107,18 @@ uint32_t dispatch(uint16_t num, uint32_t sp, uint16_t sel) {
 void hook_intr(uc_engine* uc, uint32_t intno, void*) {
     uint32_t pc = mreg(UC_M68K_REG_PC);
     if (intno != INTR_TRAP15) {
-        LOG("!! 68k exception %u at %08x", intno, pc);
+        LOG("!! 68k exception %u at %08x: %04x %04x %04x; return %08x", intno, pc, rb16(pc), rb16(pc+2), rb16(pc+4), rb32(mreg(UC_M68K_REG_A7)));
+        uint32_t sp = mreg(UC_M68K_REG_A7);
+        uint32_t ret = rb32(sp);
+        if (g.opt.trace && pc >= 16 && ret >= 16) {
+            for (int i = -16; i < 16; i += 2)
+                LOG("exception bytes %+d: pc %04x ret %04x", i, rb16(pc+i), rb16(ret+i));
+            LOG("A5=%08x SP=%08x A0=%08x A1=%08x", mreg(UC_M68K_REG_A5), sp, mreg(UC_M68K_REG_A0), mreg(UC_M68K_REG_A1));
+            if (rb16(ret-4)==0x4ead) {
+                uint32_t target = mreg(UC_M68K_REG_A5)+(int16_t)rb16(ret-2);
+                for (int i = -4; i < 12; i += 2) LOG("A5 jump target %08x: %+d %04x", target, i, rb16(target+i));
+            }
+        }
         fault = true;
         g.quit = true;
         uc_emu_stop(uc);
@@ -111,6 +126,19 @@ void hook_intr(uc_engine* uc, uint32_t intno, void*) {
     }
     // PC is at the trap instruction; the trap number follows it.
     uint16_t num = rb16(pc + 2);
+    if (num == 0xA1A0 && app_db && !tna::has_native_code(app_db, 1)) {
+        uint32_t sp=mreg(UC_M68K_REG_A7);
+        uint32_t handler=classic_form_callback(rb32(sp));
+        if(handler) {
+            // Call as guest 68k code on the existing execution frame. A nested
+            // uc_emu_start on this engine may violate Apple Silicon JIT state.
+            wb32(sp-4,pc+4);
+            set_mreg(UC_M68K_REG_A7,sp-4);
+            set_mreg(UC_M68K_REG_PC,handler);
+            return;
+        }
+    }
+
     uint32_t r = dispatch(num, mreg(UC_M68K_REG_A7), (uint16_t)mreg(UC_M68K_REG_D2));
     // Pointer results go in A0, others in D0; both are scratch registers across traps, and
     // dispatch traps (TwDispatch) return either kind, so set both.
@@ -183,6 +211,56 @@ uint32_t find_res(Db* db, const char* type, uint16_t id) {
     static Trap68Reg t68reg_##name(num, #name, t68_##name);           \
     static uint32_t t68_##name(P68& p)
 
+// Initial data runs used by classic Palm OS PRCs. Parse the three RLE
+// streams completely before updating the application's globals.
+bool init_data0(uint32_t a5, uint32_t below, uint32_t above) {
+    uint32_t h = find_res(app_db, "data", 0);
+    if (!h) return true;
+    const uint32_t start = heap::deref(h), size = heap::size(start);
+    if (!start || size < 4 || below > 16u*1024*1024 || above > 16u*1024*1024) return false;
+    const auto* src = host_ptr(start, size);
+    if (!src) return false;
+    std::vector<uint8_t> globals(below + above);
+    uint32_t i = 4;
+    for (unsigned stream=0; stream<3; ++stream) {
+        if (size-i < 4) return false;
+        int64_t dest = (int32_t)rb32(start+i) + (int64_t)below;
+        i+=4;
+        for (;;) {
+            if (i>=size) return false;
+            uint8_t c=src[i++];
+            if (!c) break;
+            uint32_t n=0, read=0; uint8_t fill=0; uint8_t special[8]={};
+            if (c>=0x80) n=read=c-0x7f;
+            else if (c>=0x40) n=c-0x3f;
+            else if (c>=0x20) { n=c-0x1e; read=1; }
+            else if (c>=0x10) { n=c-0xf; fill=0xff; }
+            else if (c<=4) { n=8; read=(c==1?2:c==4?4:3); }
+            else return false;
+            if (read>size-i || dest<0 || (uint64_t)dest+n>globals.size()) return false;
+            auto* out=globals.data()+dest;
+            if (c>=0x80) std::copy(src+i,src+i+n,out);
+            else if (c>=0x20 && c<0x40) std::fill_n(out,n,src[i]);
+            else if (c>=0x10) std::fill_n(out,n,fill);
+            else {
+                if (c<=2) {
+                    special[4]=0xff;
+                    if(c==1) special[5]=0xff;
+                    std::copy(src+i,src+i+read,special+8-read);
+                } else {
+                    special[0]=0xa9; special[1]=0xf0;
+                    std::copy(src+i,src+i+read-1,special+7-read);
+                    special[7]=src[i+read-1];
+                }
+                std::copy(special,special+8,out);
+            }
+            i+=read; dest+=n;
+        }
+    }
+    mem_write(a5-below,globals.data(),(uint32_t)globals.size());
+    return true;
+}
+
 // ---- application startup ------------------------------------------------------------------
 // SysAppInfoType (68k layout): cmd 0, cmdPBP 2, launchFlags 6, taskID 8, codeH 0xC, dbP 0x10,
 // stackP 0x14, globalsChunkP 0x18, memOwnerID 0x1C, ... a5Ptr 0x28.
@@ -199,6 +277,10 @@ TRAP68(0xA08F, SysAppStartup) {
     uint32_t above = 0, below = 0, jt_size = 0, jt_off = 0, c0 = heap::deref(code0_h);
     if (c0 && heap::size(c0) >= 16) { above = rb32(c0); below = rb32(c0 + 4); jt_size = rb32(c0 + 8); jt_off = rb32(c0 + 12); }
     uint32_t glob = heap::alloc(below + above + 16, true), a5 = glob + below;
+    if (!tna::has_native_code(app_db, 1) && !init_data0(a5,below,above)) {
+        LOG("68k: invalid classic Palm global data"); g.quit = true; fault = true; return sysErrParamErr;
+    }
+    if (!tna::has_native_code(app_db, 1) && above>=4) wb32(a5, ai);
     if (c0 && jt_size && 16 + jt_size <= heap::size(c0) && jt_off + jt_size <= above)
         mem_write(a5 + jt_off, host_ptr(c0 + 16, jt_size), jt_size);
     wb32(ai + 0x18, glob);
@@ -258,7 +340,8 @@ TRAP68(0xA192, FrmAlert) {
 TRAP68(0xA27B, FtrGet) {
     uint32_t creator = p.l(); uint16_t num = p.w(); uint32_t valueP = p.l();
     uint32_t v = 0;
-    if (!ftr_get(creator, num, &v)) return ftrErrNoSuchFeature;
+    if (!tna::has_native_code(app_db,1) && creator==fourcc("psys") && num==2) v=0x00120000; // Zodiac's ARM920T
+    else if (!ftr_get(creator, num, &v)) return ftrErrNoSuchFeature;
     if (valueP) wb32(valueP, v);
     return 0;
 }
@@ -278,6 +361,91 @@ TRAP68(0xA35A, FtrPtrNew) {
 }
 TRAP68(0xA35B, FtrPtrFree) { uint32_t c = p.l(); uint16_t n = p.w(); return arm("FtrPtrFree", {c, n}); }
 
+// Marshal the classic 68k EventType to/from the existing host event queue.
+static uint32_t active_form = 0;
+static std::map<uint32_t,uint32_t> classic_handlers;
+static std::map<uint16_t,uint32_t> classic_forms;
+// A classic 68k application (no TNA code #1) sees the pen in standard coordinates, as on Palm OS 5
+// with a high-density screen: EvtGetPen scales the native point (the 1.1 ROM keeps EvtGetPenNative,
+// Boot 802, for native points), so on the Zodiac's 144 dpi screen 480x320 becomes 240x160.
+static bool classic_app() {
+    static Db* cached = nullptr;
+    static bool classic = false;
+    if (app_db != cached) { cached = app_db; classic = app_db && !tna::has_native_code(app_db, 1); }
+    return classic;
+}
+static int16_t classic_pen_coord(int16_t v) { return classic_app() ? (int16_t)(v * 72 / 144) : v; }
+TRAP68(0xA11E, EvtGetPen) {
+    uint32_t x=p.l(),y=p.l(),down=p.l();
+    host_pump();
+    if(x) wb16(x,classic_pen_coord(g_input.pen_x));
+    if(y) wb16(y,classic_pen_coord(g_input.pen_y));
+    if(down) w8(down,g_input.pen_down);
+    return 0;
+}
+TRAP68(0xA11D, EvtGetEvent) {
+    uint32_t ep=p.l(); int32_t ticks=(int32_t)p.l();
+    Scratch t;
+    uint32_t ms=ticks<0 ? (uint32_t)-1 : (uint32_t)std::min<int64_t>((int64_t)ticks*10, INT32_MAX);
+    arm("EvtGetEvent",{t.at(0),ms});
+    const auto src=t.at(0); uint16_t kind=r16(src);
+    if (g.opt.trace && (kind==1 || kind==2 || kind==4)) LOG("classic input event %u xy=%u,%u chr=%04x",kind,r16(src+4),r16(src+6),r16(src+8));
+    mem_fill(ep,0,24);
+    wb16(ep,kind); w8(ep+2,r8(src+2)); w8(ep+3,r8(src+3));
+    const bool pen = kind==1 || kind==2 || kind==3;
+    auto coord=[&](int i){auto v=r16(src+i);return pen?uint16_t(classic_pen_coord(v)):v;};
+    for (int i=4; i<8; i+=2) wb16(ep+i,coord(i));
+    if (kind==5 || kind==6) { wb32(ep+8,r32(src+8)); wb32(ep+12,r32(src+12)); }
+    else for (int i=8; i<16; i+=2) wb16(ep+i,kind==2?coord(i):r16(src+i));
+    return 0;
+}
+TRAP68(0xA0A9, SysHandleEvent) {
+    uint32_t ep=p.l(); Scratch t;
+    w16(t.at(0),rb16(ep)); w16(t.at(1),0);
+    w16(t.at(0)+8, rb16(ep+8));
+    return arm("SysHandleEvent",{t.at(0)});
+}
+TRAP68(0xA1BF, MenuHandleEvent) {
+    uint32_t menu=p.l(), ev=p.l(), err=p.l(); Scratch t;
+    w16(t.at(0),rb16(ev)); uint32_t r=arm("MenuHandleEvent",{menu,t.at(0),err?t.at(4):0});
+    t.out16(4,err); return r;
+}
+TRAP68(0xA2A2, KeyCurrentState) { return arm("KeyCurrentState",{}); }
+TRAP68(0xA19B, FrmGotoForm) { uint16_t id=p.w(); LOG("68k: queue form %u", id); palm_queue_form(id); return 0; }
+TRAP68(0xA16F, FrmInitForm) {
+    uint16_t id=p.w(); auto& f=classic_forms[id];
+    if (!f && find_res(app_db, "tFRM", id)) f=heap::alloc(128,true);
+    return f;
+}
+TRAP68(0xA173, FrmGetActiveForm) { return active_form; }
+TRAP68(0xA174, FrmSetActiveForm) { active_form=p.l(); return 0; }
+TRAP68(0xA17E, FrmGetFormPtr) { auto i=classic_forms.find(p.w()); return i==classic_forms.end()?0:i->second; }
+// Classic forms are full-screen stand-ins: their window is the display window.
+TRAP68(0xA17C, FrmGetWindowHandle) {
+    uint32_t f = p.l();
+    for (auto& kv : classic_forms) if (kv.second == f && f) return ui_display_window();
+    return 0;
+}
+TRAP68(0xA19F, FrmSetEventHandler) { uint32_t f=p.l(); classic_handlers[f]=p.l(); return 0; }
+TRAP68(0xA1A1, FrmCloseAllForms) {
+    for (auto kv:classic_forms) if(kv.second && heap::valid(kv.second)) heap::free(kv.second);
+    classic_forms.clear(); classic_handlers.clear(); active_form=0;
+    return 0;
+}
+uint32_t classic_form_callback(uint32_t ev) {
+    auto it=classic_handlers.find(active_form);
+    if (g.opt.trace && rb16(ev)) LOG("classic form event: %u form %08x handler %08x",rb16(ev),active_form,it==classic_handlers.end()?0:it->second);
+    return it==classic_handlers.end()?0:it->second;
+}
+TRAP68(0xA1A0, FrmDispatchEvent) { p.l(); return 0; }
+TRAP68(0xA2D1, PrefGetPreference) { return arm("PrefGetPreference",{p.w()}); }
+TRAP68(0xA2D3, PrefGetAppPreferences) {
+    uint32_t creator=p.l(); uint16_t id=p.w(); uint32_t out=p.l(), size=p.l(); uint8_t saved=p.b();
+    Scratch t; if(size) w16(t.at(0),rb16(size));
+    uint32_t r=arm("PrefGetAppPreferences",{creator,id,out,size?t.at(0):0,saved});
+    t.out16(0,size); return r;
+}
+
 // ---- memory -----------------------------------------------------------------------------
 TRAP68(0xA011, MemChunkNew) { p.w(); uint32_t size = p.l(); return heap::alloc(size); }
 TRAP68(0xA012, MemChunkFree) { uint32_t q = p.l(); if (q) heap::free(q); return 0; }
@@ -290,9 +458,111 @@ TRAP68(0xA035, MemPtrUnlock) { uint32_t q = p.l(); uint32_t h = heap::recover_ha
 TRAP68(0xA014, MemPtrRecoverHandle) { return heap::recover_handle(p.l()); }
 TRAP68(0xA027, MemSet) { uint32_t d = p.l(), n = p.l(); uint8_t v = p.b(); mem_fill(d, v, n); return 0; }
 TRAP68(0xA026, MemMove) { uint32_t d = p.l(), s = p.l(), n = p.l(); return arm("MemMove", {d, s, n}); }
+TRAP68(0xA02D, MemHandleSize) { return arm("MemHandleSize",{p.l()}); }
+TRAP68(0xA02F, MemHandleHeapID) { p.l(); return 0; } // the emulated system uses one dynamic heap
+TRAP68(0xA00B, MemHeapFreeBytes) {
+    uint16_t id = p.w(); uint32_t freeP = p.l(), maxP = p.l();
+    Scratch t;
+    uint32_t r = arm("MemHeapFreeBytes", {id, freeP ? t.at(0) : 0, maxP ? t.at(1) : 0});
+    t.out32(0, freeP); t.out32(1, maxP);
+    return r;
+}
+TRAP68(0xA2CF, KeySetMask) { return arm("KeySetMask", {p.l()}); }
 TRAP68(0xA00E, MemHeapCompact) { return 0; }
+// MemCardInfo(cardNo, cardNameP, manufNameP, versionP, crDateP, romSizeP, ramSizeP, freeBytesP).
+// Name, maker, version and date come from the ROM's card header ("PalmCard", "Tapwave, Inc.").
+TRAP68(0xA004, MemCardInfo) {
+    uint16_t card = p.w();
+    uint32_t nameP = p.l(), manufP = p.l(), versionP = p.l(), dateP = p.l();
+    uint32_t romP = p.l(), ramP = p.l(), freeP = p.l();
+    if (card) return memErrInvalidParam;
+    auto str = [](uint32_t dst, const char* s) {
+        if (dst) mem_write(dst, s, (uint32_t)strnlen(s, 31) + 1);
+    };
+    const uint8_t* rom = g.rom;
+    char name[32] = "PalmCard", manuf[32] = "Tapwave, Inc.";
+    uint16_t version = 1;
+    uint32_t date = 0;
+    if (rom) {
+        memcpy(name, rom + 0x10, 31); memcpy(manuf, rom + 0x30, 31);
+        memcpy(&version, rom + 0x50, 2); memcpy(&date, rom + 0x54, 4);
+    }
+    str(nameP, name); str(manufP, manuf);
+    if (versionP) wb16(versionP, version);
+    if (dateP) wb32(dateP, date);
+    if (romP) wb32(romP, layout::ROM_SIZE);
+    if (ramP) wb32(ramP, layout::RAM_SIZE);
+    if (freeP) wb32(freeP, heap::free_bytes());
+    return 0;
+}
 
 // ---- data manager -----------------------------------------------------------------------
+TRAP68(0xA041, DmCreateDatabase) {
+    uint16_t card=p.w(); uint32_t name=p.l(), creator=p.l(), type=p.l(); uint8_t res=p.b();
+    if(card) return sysErrParamErr;
+    return arm("DmCreateDatabase",{name,creator,type,res});
+}
+TRAP68(0xA051, DmSetRecordInfo) {
+    uint32_t db=p.l(); uint16_t index=p.w(); uint32_t attr=p.l(), uid=p.l(); Scratch t;
+    if(attr) w16(t.at(0),rb16(attr));
+    if(uid) w32(t.at(1),rb32(uid));
+    return arm("DmSetRecordInfo",{db,index,attr?t.at(0):0,uid?t.at(1):0});
+}
+TRAP68(0xA049, DmOpenDatabase) {
+    uint16_t card=p.w(); uint32_t id=p.l(); uint16_t mode=p.w();
+    return card?0:arm("DmOpenDatabase",{id,mode});
+}
+TRAP68(0xA04A, DmCloseDatabase) { return arm("DmCloseDatabase",{p.l()}); }
+TRAP68(0xA04E, DmGetLastErr) { return arm("DmGetLastErr",{}); }
+TRAP68(0xA04F, DmNumRecords) { return arm("DmNumRecords",{p.l()}); }
+TRAP68(0xA046, DmDatabaseInfo) {
+    uint16_t card=p.w(); uint32_t id=p.l(), name=p.l();
+    uint32_t ps[10]; for(auto& q:ps) q=p.l();
+    if(card || !id) return sysErrParamErr;
+    uint32_t tmp=heap::alloc(40,true); if(!tmp) return memErrNotEnoughSpace;
+    uint32_t q[10]={};
+    for(int i=0;i<10;++i) if(ps[i]) q[i]=tmp+4*i;
+    uint32_t result=arm("DmDatabaseInfo",{id,name,q[0],q[1],q[2],q[3],q[4],q[5],q[6],q[7],q[8],q[9]});
+    if(!result) for(int i=0;i<10;++i) if(ps[i]) {
+      if(i<2) wb16(ps[i],r16(q[i])); else wb32(ps[i],r32(q[i]));
+    }
+    heap::free(tmp); return result;
+}
+TRAP68(0xA047, DmSetDatabaseInfo) {
+    uint16_t card=p.w(); uint32_t id=p.l(), name=p.l();
+    uint32_t ps[10]; for(auto& q:ps) q=p.l();
+    if(card || !id) return sysErrParamErr;
+    uint32_t tmp=heap::alloc(40,true); if(!tmp) return memErrNotEnoughSpace;
+    uint32_t q[10]={};
+    for(int i=0;i<10;++i) if(ps[i]) {
+      q[i]=tmp+4*i;
+      if(i<2) w16(q[i],rb16(ps[i])); else w32(q[i],rb32(ps[i]));
+    }
+    uint32_t result=arm("DmSetDatabaseInfo",{id,name,q[0],q[1],q[2],q[3],q[4],q[5],q[6],q[7],q[8],q[9]});
+    heap::free(tmp); return result;
+}
+TRAP68(0xA07B, DmFindRecordByID) {
+    uint32_t db=p.l(), uid=p.l(), idx=p.l(); Scratch t;
+    uint32_t r=arm("DmFindRecordByID",{db,uid,idx?t.at(0):0});
+    if(!r) t.out16(0,idx);
+    return r;
+}
+TRAP68(0xA055, DmNewRecord) {
+    uint32_t db=p.l(), idx=p.l(), n=p.l(); Scratch t;
+    if(idx) w16(t.at(0),rb16(idx));
+    uint32_t r=arm("DmNewRecord",{db,idx?t.at(0):0,n});
+    t.out16(0,idx); return r;
+}
+TRAP68(0xA056, DmRemoveRecord) { uint32_t db=p.l(); return arm("DmRemoveRecord",{db,p.w()}); }
+TRAP68(0xA05B, DmQueryRecord) { uint32_t db=p.l(); return arm("DmQueryRecord",{db,p.w()}); }
+TRAP68(0xA05C, DmGetRecord) { uint32_t db=p.l(); return arm("DmGetRecord",{db,p.w()}); }
+TRAP68(0xA05D, DmResizeRecord) { uint32_t db=p.l(); uint16_t idx=p.w(); return arm("DmResizeRecord",{db,idx,p.l()}); }
+TRAP68(0xA05E, DmReleaseRecord) { uint32_t db=p.l(); uint16_t idx=p.w(); return arm("DmReleaseRecord",{db,idx,p.b()}); }
+
+
+TRAP68(0xA045, DmFindDatabase) {
+    uint16_t card=p.w(); uint32_t name=p.l(); return card?0:arm("DmFindDatabase",{name});
+}
 TRAP68(0xA060, DmGet1Resource) { uint32_t t = p.l(); uint16_t id = p.w(); return arm("DmGet1Resource", {t, id}); }
 TRAP68(0xA05F, DmGetResource) { uint32_t t = p.l(); uint16_t id = p.w(); return arm("DmGetResource", {t, id}); }
 TRAP68(0xA061, DmReleaseResource) { p.l(); return 0; }
@@ -312,6 +582,47 @@ TRAP68(0xA078, DmGetNextDatabaseByTypeCreator) {
 }
 
 // ---- window / bitmap / pen input ----------------------------------------------------------
+TRAP68(0xA1C4, RctSetRectangle) {
+    uint32_t r=p.l();
+    for (int i=0;i<8;i+=2) wb16(r+i,p.w());
+    return 0;
+}
+static std::map<int,uint32_t> classic_palette;
+static uint32_t classic_color(int index) {
+    auto it=classic_palette.find(index);
+    return it==classic_palette.end()?gfx::palm_index_rgb(index):it->second;
+}
+TRAP68(0xA39E, WinRGBToIndex) {
+    uint32_t rgb=p.l();
+    if (!rgb || classic_palette.empty()) return arm("WinRGBToIndex",{rgb});
+    int best=0, dist=INT32_MAX;
+    for(int i=0;i<256;++i) {
+        uint32_t c=classic_color(i);
+        int dr=(int)(c>>16)-r8(rgb+1), dg=(int)((c>>8)&255)-r8(rgb+2), db=(int)(c&255)-r8(rgb+3);
+        int d=dr*dr+dg*dg+db*db;
+        if(d<dist) { best=i; dist=d; }
+    }
+    return best;
+}
+TRAP68(0xA3DD, BmpCreate) {
+    uint16_t w=p.w(), h=p.w(); uint8_t depth=p.b();
+    uint32_t ct=p.l(), err=p.l();
+    if (g.opt.trace) LOG("68k bitmap create %u x %u depth %u ct=%08x err=%08x",w,h,depth,ct,err);
+    if (!w || !h || w>2048 || h>2048 || (depth!=1 && depth!=2 && depth!=4 && depth!=8 && depth!=16)) {
+        if(err) wb16(err,sysErrParamErr);
+        return 0;
+    }
+    uint32_t colors=ct?rb16(ct):0;
+    if(colors>256) { if(err) wb16(err,sysErrParamErr); return 0; }
+    uint32_t extra=ct?2+4*colors:0;
+    uint32_t stride=((w*depth+15)/16)*2, b=heap::alloc(16+extra+stride*h,true);
+    if (!b) { if(err) wb16(err,memErrNotEnoughSpace); return 0; }
+    wb16(b,w); wb16(b+2,h); wb16(b+4,stride); w8(b+8,depth); w8(b+9,2); w8(b+13,0xff);
+    if(extra) { wb16(b+6,0x4000); mem_write(b+16,host_ptr(ct,extra),extra); }
+    if(err) wb16(err,0);
+    return b;
+}
+TRAP68(0xA3DE, BmpDelete) { uint32_t b=p.l(); if(heap::valid(b) && b!=screen_bmp) heap::free(b); return 0; }
 TRAP68(0xA200, WinGetDisplayWindow) { return ui_display_window(); }
 TRAP68(0xA3A2, WinGetBitmap) {
     p.l();
@@ -327,8 +638,10 @@ TRAP68(0xA3A2, WinGetBitmap) {
 }
 TRAP68(0xA376, BmpGetBits) {
     uint32_t bmp = p.l();
+    if(g.opt.trace) LOG("BmpGetBits(%08x) screen=%08x",bmp,screen_bmp);
     if (bmp && bmp == screen_bmp) return host_screen_addr();
-    LOG("68k: BmpGetBits(%08x) on a non-screen bitmap is not supported", bmp);
+    if (bmp && heap::valid(bmp) && heap::size(bmp)>=16 && r8(bmp+9)==2) return bmp+16+((rb16(bmp+6)&0x4000)?2+rb16(bmp+16)*4:0);
+    LOG("68k: BmpGetBits(%08x) on an unsupported bitmap", bmp);
     return 0;
 }
 TRAP68(0xA470, PinsDispatch) {
@@ -343,6 +656,9 @@ TRAP68(0xA470, PinsDispatch) {
         case 20: return arm("SysSetOrientation", {p.w()});
         case 21: return arm("SysGetOrientationTriggerState", {});
         case 22: return arm("SysSetOrientationTriggerState", {p.w()});
+        // The Pen Input Area never resizes the display here: accept the constraints and policy.
+        case 13: return 0;   // WinSetConstraintsSize(winH, minH, prefH, maxH, minW, prefW, maxW)
+        case 14: return 0;   // FrmSetDIAPolicyAttr(formP, diaPolicy)
     }
     unimplemented(("PinsDispatch selector " + std::to_string(p.sel)).c_str(), 0x10000 | p.sel);
     return 0;
@@ -367,7 +683,21 @@ TRAP68(0xA20B, WinGetDisplayExtent) {
     if (yP) wb16(yP, r16(t.p + 6));
     return 0;
 }
-TRAP68(0xA39D, WinPalette) { return 0; }
+TRAP68(0xA39D, WinPalette) {
+    uint8_t op=p.b(); int16_t start=(int16_t)p.w(); uint16_t entries=p.w(); uint32_t ptr=p.l();
+    if(g.opt.trace) LOG("68k palette op=%u start=%d n=%u",op,start,entries);
+    if(op==2) { classic_palette.clear(); return 0; }
+    if(op>1 || !ptr || entries>256 || start<-1 || (start>=0 && start+entries>256)) return sysErrParamErr;
+    for(uint32_t i=0;i<entries;++i) {
+        uint32_t color=ptr+4*i;
+        uint8_t index=start<0?r8(color):(uint8_t)(start+i);
+        if(op==0) {
+            uint32_t c=classic_color(index); w8(color,index);
+            w8(color+1,c>>16); w8(color+2,c>>8); w8(color+3,c);
+        } else classic_palette[index]=(r8(color+1)<<16)|(r8(color+2)<<8)|r8(color+3);
+    }
+    return 0;
+}
 TRAP68(0xA3EC, HighDensityDispatch) {
     switch (p.sel) {
         case 8: return arm("WinSetCoordinateSystem", {p.w()});
@@ -411,8 +741,26 @@ TRAP68(0xA348, FileSystemDispatch) {
 
 // ---- misc ---------------------------------------------------------------------------------
 // 68k code sees the classic 100 Hz tick (TNA code gets 1000 Hz through TwGlue).
+TRAP68(0xA0F5, TimGetSeconds) { return arm("TimGetSeconds",{}); }
 TRAP68(0xA0F7, TimGetTicks) { return uptime_ms() / 10; }
 TRAP68(0xA2E9, SysTicksPerSecond) { return 100; }
+// SysBatteryInfo(set, warnP, criticalP, shutdownP, maxTicksP, kindP, pluggedInP, percentP):
+// the TwGlue version, with the 16- and 32-bit outputs converted to 68k byte order.
+TRAP68(0xA324, SysBatteryInfo) {
+    uint8_t set = p.b();
+    uint32_t warnP = p.l(), critP = p.l(), shutP = p.l(), ticksP = p.l(), kindP = p.l(), plugP = p.l(), pctP = p.l();
+    Scratch t;
+    if (set) {
+        if (warnP) w16(t.at(0), rb16(warnP));
+        if (critP) w16(t.at(1), rb16(critP));
+        if (shutP) w16(t.at(2), rb16(shutP));
+        if (ticksP) w32(t.at(3), rb32(ticksP));
+    }
+    uint32_t r = arm("SysBatteryInfo", {set, warnP ? t.at(0) : 0, critP ? t.at(1) : 0, shutP ? t.at(2) : 0,
+                                         ticksP ? t.at(3) : 0, kindP, plugP, pctP});
+    if (!set) { t.out16(0, warnP); t.out16(1, critP); t.out16(2, shutP); t.out32(3, ticksP); }
+    return r;
+}
 TRAP68(0xA0C2, SysRandom) {   // Palm OS linear congruential generator, 0..sysRandomMax
     static uint32_t seed = 1;
     int32_t ns = (int32_t)p.l();
@@ -436,6 +784,11 @@ TRAP68(0xA2A9, DlkGetSyncInfo) {
 TRAP68(0xA0C5, StrCopy) { uint32_t d = p.l(), s = p.l(); return arm("StrCopy", {d, s}); }
 TRAP68(0xA0C6, StrCat) { uint32_t d = p.l(), s = p.l(); return arm("StrCat", {d, s}); }
 TRAP68(0xA0C7, StrLen) { return arm("StrLen", {p.l()}); }
+
+TRAP68(0xA462, SndPlayResource) {
+    uint32_t ptr=p.l(), vol=p.l(), flags=p.l();
+    return arm("SndPlayResource",{ptr,vol,flags});
+}
 
 // ---- native code --------------------------------------------------------------------------
 TRAP68(0xA45A, PceNativeCall) {
@@ -474,6 +827,24 @@ TRAP68(0xAF07, TwSecVerifyPointerOwnership) { return 1; }
 
 // OEMDispatch2 is the Tapwave TAL dispatcher (TwTraps.h): selector in d2.
 TRAP68(0xA443, TwDispatch) {
+    if (p.sel==270) {
+        uint32_t output=p.l(), name=p.l(), mode=p.l(); Scratch t;
+        uint32_t r=arm("TwInputOpen",{t.at(0),name,mode}); t.out32(0,output); return r;
+    }
+    if (p.sel==271) return arm("TwInputClose",{p.l()});
+    if (p.sel==272) return arm("TwInputActivate",{p.l()});
+    if (p.sel==273) return arm("TwInputDeactivate",{p.l()});
+    if (p.sel==279 || p.sel==282) {
+        uint32_t h=p.l(), ptr=p.l(), n=p.l();
+        if (n>4096 || (n&3) || (!ptr && n)) return sysErrParamErr;
+        Scratch scratch; uint32_t buf=n>64?heap::alloc(n,true):scratch.at(0);
+        if (!buf) return memErrNotEnoughSpace;
+        if(p.sel==279) for(uint32_t i=0;i<n;i+=4) w32(buf+i,rb32(ptr+i));
+        uint32_t r=arm(p.sel==279?"TwInputSetFormat":"TwInputPoll",{h,buf,n});
+        if(p.sel==282 && !r) for(uint32_t i=0;i<n;i+=4) wb32(ptr+i,r32(buf+i));
+        if (n>64) heap::free(buf);
+        return r;
+    }
     if (p.sel == 388) {   // TwLoadModule(dbType, dbCreator, rsrcType, rsrcID, flags, entryP)
         uint32_t type = p.l(), creator = p.l(), rtype = p.l(), rid = p.l(), flags = p.l(), entryP = p.l();
         Db* db = app_db;

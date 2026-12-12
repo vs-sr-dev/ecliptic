@@ -38,19 +38,25 @@ static void usage() {
             "  --trace             log every TwGlue call\n"
             "  --no-frame-cap      do not cap full-screen display updates at 60 per second\n"
             "  --strict            stop at the first unimplemented call\n"
+            "  --experimental-palm68k\n"
+            "                      also run classic Palm OS 68k applications (no TNA code); exit\n"
+            "                      status 2 if such an application fails to start or faults\n"
             "  --headless          no window\n"
             "  --scale N           window scale (default 2)\n"
             "  --exit-after MS     quit after MS milliseconds\n"
             "  --screenshot FILE   save a BMP of the screen on exit\n"
             "  --keys LIST         scripted keys, e.g. \"R,R,L,A\"\n"
             "  --key-start MS      first scripted key time (default 1000)\n"
-            "  --key-interval MS   time between scripted keys (default 500)\n");
+            "  --key-interval MS   time between scripted keys (default 500)\n"
+            "  --pen LIST          scripted pen presses START:END:X:Y (ms, native pixels),\n"
+            "                      comma-separated, e.g. \"2000:2100:395:112\"\n");
     exit(1);
 }
 
 int main(int argc, char** argv) {
     std::vector<std::string> installs;
     std::string ram_dir = "ram";
+    bool palm68k = false;
     for (int i = 1; i < argc; i++) {
         std::string s = argv[i];
         auto next = [&]() -> std::string { if (i + 1 >= argc) usage(); return argv[++i]; };
@@ -64,6 +70,7 @@ int main(int argc, char** argv) {
         else if (s == "--no-68k") g.opt.no68k = true;
         else if (s == "--no-frame-cap") g.opt.frame_cap = false;
         else if (s == "--strict") g.opt.strict = true;
+        else if (s == "--experimental-palm68k") palm68k = true;
         else if (s == "--headless") g.opt.headless = true;
         else if (s == "--scale") g.opt.scale = atoi(next().c_str());
         else if (s == "--exit-after") g.opt.exit_after_ms = atol(next().c_str());
@@ -72,6 +79,7 @@ int main(int argc, char** argv) {
         else if (s == "--blocks") g.opt.blocks_file = next();
         else if (s == "--key-start") g.opt.key_start = atoi(next().c_str());
         else if (s == "--key-interval") g.opt.key_interval = atoi(next().c_str());
+        else if (s == "--pen") g.opt.pen = next();
         else if (s[0] == '-') usage();
         else g.opt.prc_path = s;
     }
@@ -102,8 +110,9 @@ int main(int argc, char** argv) {
     LOG("app '%s' type %s creator %s, %zu resources", app->name.c_str(), fourcc_str(app->type).c_str(),
         fourcc_str(app->creator).c_str(), app->recs.size());
 
-    if (!tna::has_native_code(app, 1)) {
-        LOG("not a Tapwave Native Application (no ARMC/ARMZ #1)");
+    const bool native = tna::has_native_code(app, 1);
+    if (!native && (!palm68k || g.opt.no68k)) {
+        LOG("not a Tapwave Native Application (no ARMC/ARMZ #1); --experimental-palm68k runs classic 68k apps");
         return 1;
     }
 
@@ -134,9 +143,10 @@ int main(int argc, char** argv) {
 
     // Normal launch: the 68k code #1 sets things up and starts the native code with
     // TwLoadModule. Fall back to starting the native code directly if it does not.
-    if (!g.opt.no68k) m68k::run_app(app);
+    // A classic 68k application is all 68k code: it has no native code to fall back to.
+    const bool ran68k = !g.opt.no68k && m68k::run_app(app);
     if (m68k::faulted() && !tna::launched()) g.quit = false;   // fall back below
-    if (!g.quit && !tna::launched()) {
+    if (native && !g.quit && !tna::launched()) {
         if (!g.opt.no68k) LOG("68k launch code did not start the native code; starting it directly");
         uint32_t entry = tna::load(app, 0, 1);
         if (entry) tna::run(entry, 0);
@@ -149,5 +159,5 @@ int main(int argc, char** argv) {
     dm::save_all();
     if (!g.opt.blocks_file.empty()) cpu_dump_blocks(g.opt.blocks_file);
     glue_report();
-    return 0;
+    return !native && (!ran68k || m68k::faulted()) ? 2 : 0;
 }

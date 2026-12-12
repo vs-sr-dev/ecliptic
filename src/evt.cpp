@@ -22,6 +22,7 @@ static uint32_t g_form_handler = 0;
 static uint32_t g_key_mask = 0xFFFFFFFF;
 static uint32_t g_prev_keys = 0;
 static bool g_prev_pen = false;
+static int16_t g_pen_start_x=0, g_pen_start_y=0;
 static bool g_stop_sent = false;
 
 static Event make_event(uint16_t type) {
@@ -68,6 +69,12 @@ static void poll_input() {
     if (g_input.pen_down != g_prev_pen || (g_input.pen_down && 0)) {
         Event e = make_event(g_input.pen_down ? penDownEvent : penUpEvent);
         e[2] = g_input.pen_down;
+        e[3] = 1;
+        if(g_input.pen_down) { g_pen_start_x=g_input.pen_x; g_pen_start_y=g_input.pen_y; }
+        else {
+            memcpy(&e[8],&g_pen_start_x,2); memcpy(&e[10],&g_pen_start_y,2);
+            memcpy(&e[12],&g_input.pen_x,2); memcpy(&e[14],&g_input.pen_y,2);
+        }
         memcpy(&e[4], &g_input.pen_x, 2);
         memcpy(&e[6], &g_input.pen_y, 2);
         g_queue.push_back(e);
@@ -104,6 +111,13 @@ static void get_event(uint32_t evP, int32_t timeout) {
     mem_write(evP, e.data(), EVENT_SIZE);
 }
 
+void palm_queue_form(uint16_t form) {
+    for (uint16_t kind : {uint16_t(frmLoadEvent), uint16_t(frmOpenEvent)}) {
+        Event e=make_event(kind);
+        memcpy(&e[8],&form,2);
+        g_queue.push_back(e);
+    }
+}
 HLE(EvtGetEvent) { get_event(a[0], (int32_t)a[1]); return 0; }
 HLE(EvtEventAvail) { poll_input(); return !g_queue.empty(); }
 HLE(EvtAddEventToQueue) {
