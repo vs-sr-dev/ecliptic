@@ -26,7 +26,8 @@ ninja -C build
 build/ecliptic.exe GAME.prc --card CARD_DIR [--rom zodiac_1.1.rom]
 ```
 
-- `GAME.prc`: a Tapwave Native Application.
+- `GAME.prc`: a Tapwave Native Application. With `--experimental-palm68k`, a classic Palm OS
+  68k application can run too (experimental; exit status 2 if it fails to start or faults).
 - `--card`: a host directory used as the SD card (created empty if missing). Game data goes in
   `PALM/Programs/<name>-<CRID>/`.
 - `--rom`: an optional Zodiac ROM image, which provides the system databases. The 1.1 ROM is the
@@ -36,7 +37,8 @@ Controls: arrows = analog stick / 5-way, Enter = stick press, I/L/K/J = action b
 Q/E = triggers, Tab = Function, Esc = Home, mouse = pen.
 
 Testing options: `--headless`, `--exit-after MS`, `--screenshot FILE.bmp`,
-`--keys "R,left,A"` (`--key-start`, `--key-interval`), `--trace`, `--blocks FILE`,
+`--keys "R,left,A"` (`--key-start`, `--key-interval`), `--pen "START:END:X:Y,..."` (scripted pen
+presses in ms and native pixels), `--trace`, `--blocks FILE`,
 `--no-68k` (start the native code directly, skipping the 68k launch code).
 
 Development helpers (expect the local `games/` layout, not part of the repository):
