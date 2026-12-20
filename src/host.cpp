@@ -3,6 +3,7 @@
 #include "palmos.h"
 #include "audio.h"
 #include <SDL2/SDL.h>
+#include <cstring>
 #include <filesystem>
 #include <vector>
 
@@ -205,6 +206,29 @@ bool host_pump() {
     return !g.quit;
 }
 
+// Window title counter: "frames" are presents whose screen differs from the previous one (what
+// the player sees move), "presents" are all host refreshes. A game at full speed shows the
+// frame rate it runs at on the device; a host that cannot keep up shows both numbers dropping.
+static void count_frame(const uint8_t* p) {
+    static std::vector<uint8_t> prev;
+    static uint32_t window_start = 0, frames = 0, presents = 0;
+    size_t n = size_t(SCREEN_W) * SCREEN_H * 2;
+    presents++;
+    if (p && (prev.size() != n || memcmp(prev.data(), p, n) != 0)) {
+        prev.assign(p, p + n);
+        frames++;
+    }
+    uint32_t t = now_ms();
+    if (window_start == 0) window_start = t;
+    if (t - window_start < 1000) return;
+    char title[96];
+    double secs = (t - window_start) / 1000.0;
+    snprintf(title, sizeof title, "Ecliptic - %.0f fps (%.0f presents/s)", frames / secs, presents / secs);
+    SDL_SetWindowTitle(win, title);
+    window_start = t;
+    frames = presents = 0;
+}
+
 void host_present() {
     host_pump();
     if (!tex) return;
@@ -214,6 +238,7 @@ void host_present() {
     SDL_RenderCopy(ren, tex, nullptr, nullptr);
     SDL_RenderPresent(ren);
     last_present = now_ms();
+    count_frame(p);
 }
 
 void host_sleep(uint32_t ms) {
