@@ -27,6 +27,7 @@ extern HostInput g_input;
 constexpr int SCREEN_W = 480, SCREEN_H = 320;
 uint32_t host_screen_addr();          // emulated address of the visible framebuffer
 void host_set_portrait(bool portrait);    // 320x480 framebuffer instead of 480x320
+void host_set_scale(int scale);          // window size = screen size * scale
 void host_set_screen_addr(uint32_t a);
 void host_save_screenshot(const std::string& path);
 // Tells the user that the application stopped with a fatal error (a message box unless

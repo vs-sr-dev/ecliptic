@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include "m68k.h"
 #include "tna.h"
+#include "winui.h"
 
 Emu g;
 void glue_report();
@@ -58,13 +59,14 @@ int main(int argc, char** argv) {
     std::vector<std::string> installs;
     std::string ram_dir = "ram";
     bool palm68k = false;
+    bool card_given = false, rom_given = false, scale_given = false;
     for (int i = 1; i < argc; i++) {
         std::string s = argv[i];
         auto next = [&]() -> std::string { if (i + 1 >= argc) usage(); return argv[++i]; };
-        if (s == "--card") g.opt.card_dir = next();
+        if (s == "--card") { g.opt.card_dir = next(); card_given = true; }
         else if (s == "--internal") g.opt.internal_dir = next();
         else if (s == "--left-card") g.opt.left_card_dir = next();
-        else if (s == "--rom") g.opt.rom_path = next();
+        else if (s == "--rom") { g.opt.rom_path = next(); rom_given = true; }
         else if (s == "--ram") ram_dir = next();
         else if (s == "--install") installs.push_back(next());
         else if (s == "--trace") g.opt.trace = true;
@@ -73,7 +75,7 @@ int main(int argc, char** argv) {
         else if (s == "--strict") g.opt.strict = true;
         else if (s == "--experimental-palm68k") palm68k = true;
         else if (s == "--headless") g.opt.headless = true;
-        else if (s == "--scale") g.opt.scale = atoi(next().c_str());
+        else if (s == "--scale") { g.opt.scale = atoi(next().c_str()); scale_given = true; }
         else if (s == "--exit-after") g.opt.exit_after_ms = atol(next().c_str());
         else if (s == "--screenshot") g.opt.screenshot = next();
         else if (s == "--keys") g.opt.keys = next();
@@ -84,6 +86,12 @@ int main(int argc, char** argv) {
         else if (s == "--input-log") g.opt.input_log = next();
         else if (s[0] == '-') usage();
         else g.opt.prc_path = s;
+    }
+    // Windows: options the command line left out come from ecliptic.ini, and without an
+    // application Ecliptic asks for one (a double-click on the executable).
+    if (!g.opt.headless) {
+        winui_load_settings(card_given, rom_given, scale_given);
+        if (g.opt.prc_path.empty()) g.opt.prc_path = winui_pick_game();
     }
     if (g.opt.prc_path.empty()) usage();
 

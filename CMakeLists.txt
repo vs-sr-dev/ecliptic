@@ -19,7 +19,7 @@ target_include_directories(ecliptic PRIVATE src ${SDL2_INCLUDE_DIRS} ${TURBOJPEG
 target_link_directories(ecliptic PRIVATE ${SDL2_LIBRARY_DIRS} ${UNICORN_LIBRARY_DIRS} ${TURBOJPEG_LIBRARY_DIRS})
 target_link_libraries(ecliptic PRIVATE ${TURBOJPEG_LIBRARIES} ${SDL2_LIBRARIES} ${UNICORN_LIBRARIES} ZLIB::ZLIB)
 if(WIN32)
-  target_link_libraries(ecliptic PRIVATE winmm)
+  target_link_libraries(ecliptic PRIVATE winmm comdlg32 ole32 shell32)
 else()
   target_compile_definitions(ecliptic PRIVATE _stricmp=strcasecmp _strnicmp=strncasecmp _fseeki64=fseeko _ftelli64=ftello)
 endif()

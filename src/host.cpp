@@ -2,6 +2,7 @@
 #include "host.h"
 #include "palmos.h"
 #include "audio.h"
+#include "winui.h"
 #include <SDL2/SDL.h>
 #include <algorithm>
 #include <cstring>
@@ -22,6 +23,11 @@ static uint32_t last_present = 0;
 static bool portrait = false;
 static int scr_w() { return portrait ? SCREEN_H : SCREEN_W; }
 static int scr_h() { return portrait ? SCREEN_W : SCREEN_H; }
+
+void host_set_scale(int s) {
+    g.opt.scale = s;
+    if (win) SDL_SetWindowSize(win, scr_w() * s, scr_h() * s);
+}
 
 void host_set_portrait(bool p) {
     if (p == portrait) return;
@@ -58,6 +64,7 @@ void host_init() {
     ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED);
     SDL_RenderSetLogicalSize(ren, SCREEN_W, SCREEN_H);
     tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, SCREEN_W, SCREEN_H);
+    winui_attach(win);
 }
 
 void host_shutdown() {
@@ -327,6 +334,7 @@ bool host_pump() {
         g_input.joy_x = (k & 0x00040000) ? -0x7fff : (k & 0x00080000) ? 0x7fff : 0;
         g_input.joy_y = (k & 0x00010000) ? -0x7fff : (k & 0x00020000) ? 0x7fff : 0;
     }
+    winui_pump();
     check_exit();
     audio::pump();
     midi_pump();
