@@ -26,5 +26,8 @@ endif()
 target_compile_options(ecliptic PRIVATE -Wall -Wno-unused-parameter -Wno-unused-function)
 target_compile_definitions(ecliptic PRIVATE SDL_MAIN_HANDLED)
 if(MINGW)
-  target_link_options(ecliptic PRIVATE -mconsole)
+  # Static C++ runtime: two DLLs fewer to ship, and only the parts Ecliptic uses are linked in.
+  # MSYS2's libstdc++-6.dll imports GetDynamicTimeZoneInformation (std::chrono time zones),
+  # which Windows XP lacks.
+  target_link_options(ecliptic PRIVATE -mconsole -static-libgcc -static-libstdc++)
 endif()
