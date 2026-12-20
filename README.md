@@ -15,7 +15,7 @@ architecture.
 ## Building (Windows, MSYS2 mingw64)
 
 ```
-pacman -S mingw-w64-x86_64-{gcc,cmake,ninja,SDL2,SDL2_image,zlib,unicorn}
+pacman -S mingw-w64-x86_64-{gcc,cmake,ninja,SDL2,libjpeg-turbo,zlib,unicorn}
 cmake -S . -B build -G Ninja
 ninja -C build
 ```

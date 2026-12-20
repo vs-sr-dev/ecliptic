@@ -1,8 +1,8 @@
-// TwJpg HLE: JPEG decoding (the device uses IJG libjpeg; we use SDL2_image).
+// TwJpg HLE: JPEG decoding (the device uses IJG libjpeg; we use libjpeg-turbo).
 #include "gfx.h"
 #include "palmos.h"
 #include <SDL2/SDL.h>
-#include <SDL2/SDL_image.h>
+#include <turbojpeg.h>
 #include <map>
 #include <vector>
 
@@ -65,6 +65,23 @@ static uint32_t render(SDL_Surface* s, int w, int h, bool aa, int fmt) {
     return out;
 }
 
+static SDL_Surface* decode_rgb24(const std::vector<uint8_t>& data) {
+    tjhandle tj = tjInitDecompress();
+    if (!tj) return nullptr;
+    int w = 0, h = 0, sub = 0, cs = 0;
+    SDL_Surface* rgb = nullptr;
+    if (tjDecompressHeader3(tj, data.data(), (unsigned long)data.size(), &w, &h, &sub, &cs) == 0)
+        rgb = SDL_CreateRGBSurfaceWithFormat(0, w, h, 24, SDL_PIXELFORMAT_RGB24);
+    if (rgb && tjDecompress2(tj, data.data(), (unsigned long)data.size(), (uint8_t*)rgb->pixels, w, rgb->pitch, h,
+                             TJPF_RGB, TJFLAG_ACCURATEDCT) != 0) {
+        LOG("TwJpgOpenImage: decode failed (%zu bytes): %s", data.size(), tjGetErrorStr2(tj));
+        SDL_FreeSurface(rgb);
+        rgb = nullptr;
+    }
+    tjDestroy(tj);
+    return rgb;
+}
+
 HLE(TwJpgOpenImage) {
     if (!a[0] || !a[1]) return twJpgErrorNullPointer;
     // Pull the whole stream through the reader callback of the game.
@@ -79,15 +96,8 @@ HLE(TwJpgOpenImage) {
         if (g.quit) break;
     }
     heap::free(buf);
-    SDL_RWops* rw = SDL_RWFromConstMem(data.data(), (int)data.size());
-    SDL_Surface* img = rw ? IMG_LoadJPG_RW(rw) : nullptr;
-    if (rw) SDL_RWclose(rw);
-    if (!img) {
-        LOG("TwJpgOpenImage: decode failed (%zu bytes): %s", data.size(), IMG_GetError());
-        return twJpgErrorBadImage;
-    }
-    SDL_Surface* rgb = SDL_ConvertSurfaceFormat(img, SDL_PIXELFORMAT_RGB24, 0);
-    SDL_FreeSurface(img);
+    SDL_Surface* rgb = decode_rgb24(data);
+    if (!rgb) return twJpgErrorBadImage;
     uint32_t h = heap::alloc(16, true);
     g_jpgs[h].rgb = rgb;
     w32(a[0], h);
