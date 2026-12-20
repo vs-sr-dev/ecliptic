@@ -82,9 +82,8 @@ static const Volume* mounted_volume(uint32_t ref) {
     return v && mounted(*v) ? v : nullptr;
 }
 
-// Resolve a Palm VFS path ("/PALM/Programs/x") to a host path, matching case-insensitively.
-static fs::path resolve(const Volume& v, const std::string& vpath) {
-    fs::path cur = root(v);
+static std::vector<std::string> split_path(const std::string& vpath) {
+    std::vector<std::string> parts;
     std::string p = vpath;
     for (auto& c : p) if (c == '\\') c = '/';
     size_t i = 0;
@@ -93,18 +92,81 @@ static fs::path resolve(const Volume& v, const std::string& vpath) {
         if (j == std::string::npos) j = p.size();
         std::string part = p.substr(i, j - i);
         i = j + 1;
-        if (part.empty() || part == ".") continue;
-        fs::path next = cur / part;
+        if (!part.empty() && part != ".") parts.push_back(part);
+    }
+    return parts;
+}
+
+// Walk path components below base, matching each one case-insensitively.
+static fs::path resolve_in(fs::path cur, const std::vector<std::string>& parts, size_t from = 0) {
+    for (size_t k = from; k < parts.size(); k++) {
+        fs::path next = cur / parts[k];
         std::error_code ec;
         if (!fs::exists(next, ec) && fs::is_directory(cur, ec)) {
             for (auto& e : fs::directory_iterator(cur, ec)) {
                 std::string n = e.path().filename().string();
-                if (_stricmp(n.c_str(), part.c_str()) == 0) { next = e.path(); break; }
+                if (_stricmp(n.c_str(), parts[k].c_str()) == 0) { next = e.path(); break; }
             }
         }
         cur = next;
     }
     return cur;
+}
+
+// Game data that is not on the card is looked for next to the application, in the layouts games
+// are found in, so a game runs without building its card first:
+//   <app dir>/<X>/...               data folder next to the PRC (Spy Hunter, Duke Nukem, Doom II)
+//   <app dir>/../Programs/<X>/...   Launcher + Programs, also a copied PALM folder (Edge, T3)
+//   <app dir>/...                   loose files next to the PRC (Noiz2sa); files only
+// for /PALM/Programs/<X>/... on the SD card. New files (saves) are still created on the card.
+static fs::path data_fallback(const std::vector<std::string>& parts) {
+    if (parts.size() < 3 || _stricmp(parts[0].c_str(), "PALM") != 0 || _stricmp(parts[1].c_str(), "Programs") != 0 ||
+        g.opt.prc_path.empty())
+        return {};
+    std::error_code ec;
+    fs::path app_dir = fs::absolute(fs::path(g.opt.prc_path), ec).parent_path();
+    std::vector<fs::path> cands = {resolve_in(app_dir, parts, 2), resolve_in(app_dir.parent_path() / "Programs", parts, 2)};
+    if (parts.size() > 3) cands.push_back(resolve_in(app_dir, parts, 3));
+    for (auto& c : cands)
+        if (fs::exists(c, ec)) {
+            static std::string logged;
+            std::string dir = parts[2];
+            if (logged != dir) { logged = dir; LOG("data for /PALM/Programs/%s found next to the application: %s", dir.c_str(), c.string().c_str()); }
+            return c;
+        }
+    return {};
+}
+
+// Directories whose entries are added when the application lists /PALM/Programs/<X>/... on the
+// SD card: the same layouts as data_fallback(), the loose-files one (the application's own
+// folder) only when neither of the others exists. Stuntcar Extreme finds its content pack by
+// listing its data folder, which it has just created (empty) on the card.
+static std::vector<fs::path> data_dirs(const std::vector<std::string>& parts) {
+    std::vector<fs::path> dirs;
+    if (parts.size() < 3 || _stricmp(parts[0].c_str(), "PALM") != 0 || _stricmp(parts[1].c_str(), "Programs") != 0 ||
+        g.opt.prc_path.empty())
+        return dirs;
+    std::error_code ec;
+    fs::path app_dir = fs::absolute(fs::path(g.opt.prc_path), ec).parent_path();
+    for (fs::path d : {resolve_in(app_dir, parts, 2), resolve_in(app_dir.parent_path() / "Programs", parts, 2)})
+        if (fs::is_directory(d, ec)) dirs.push_back(d);
+    if (dirs.empty()) {
+        fs::path loose = resolve_in(app_dir, parts, 3);
+        if (fs::is_directory(loose, ec)) dirs.push_back(loose);
+    }
+    return dirs;
+}
+
+// Resolve a Palm VFS path ("/PALM/Programs/x") to a host path, matching case-insensitively.
+static fs::path resolve(const Volume& v, const std::string& vpath) {
+    std::vector<std::string> parts = split_path(vpath);
+    fs::path p = resolve_in(root(v), parts);
+    std::error_code ec;
+    if (v.ref == VOL_REF && !fs::exists(p, ec)) {
+        fs::path alt = data_fallback(parts);
+        if (!alt.empty()) return alt;
+    }
+    return p;
 }
 
 static uint32_t palm_time(fs::file_time_type t) {
@@ -188,11 +250,22 @@ HLE(VFSFileOpen) {
     std::error_code ec;
     OpenFile of;
     of.host = hp;
-    if (fs::is_directory(hp, ec)) {
+    std::vector<fs::path> extra = v->ref == VOL_REF ? data_dirs(split_path(vpath)) : std::vector<fs::path>{};
+    bool exists = fs::exists(hp, ec);
+    if (fs::is_directory(hp, ec) || (!exists && !extra.empty())) {
         of.dir = true;
-        for (auto& e : fs::directory_iterator(hp, ec)) of.entries.push_back(e.path());
+        if (!exists) of.host = extra[0];
+        auto listed = [&](const fs::path& n) {
+            for (auto& e : of.entries)
+                if (_stricmp(e.filename().string().c_str(), n.filename().string().c_str()) == 0) return true;
+            return false;
+        };
+        if (exists) for (auto& e : fs::directory_iterator(hp, ec)) of.entries.push_back(e.path());
+        for (auto& d : extra)
+            if (!fs::equivalent(d, hp, ec))
+                for (auto& e : fs::directory_iterator(d, ec))
+                    if (!listed(e.path())) of.entries.push_back(e.path());
     } else {
-        bool exists = fs::exists(hp, ec);
         if (!exists && !(mode & 0x0008)) {
             LOG("VFSFileOpen('%s'): not found (host %s)", vpath.c_str(), hp.string().c_str());
             note_missing(vpath, hp);

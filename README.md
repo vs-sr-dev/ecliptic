@@ -29,9 +29,18 @@ build/ecliptic.exe GAME.prc --card CARD_DIR [--rom zodiac_1.1.rom]
 - `GAME.prc`: a Tapwave Native Application. With `--experimental-palm68k`, a classic Palm OS
   68k application can run too (experimental; exit status 2 if it fails to start or faults).
 - `--card`: a host directory used as the SD card (created empty if missing). Game data goes in
-  `PALM/Programs/<name>-<CRID>/`.
+  `PALM/Programs/<name>-<CRID>/`. Data that is not on the card is also looked for next to the
+  PRC: in a `<name>-<CRID>` folder beside it, in `../Programs/<name>-<CRID>/` (a `Launcher` +
+  `Programs` layout or a copied `PALM` folder), or loose beside it. So most games run straight
+  from the folder they came in. New files, such as saves, are created on the card.
 - `--rom`: an optional Zodiac ROM image, which provides the system databases. The 1.1 ROM is the
   gzipped `ROMZ` resource inside Tapwave's `zodiac_1.1_update.prc`.
+
+On Windows, starting Ecliptic without a game (for example with a double-click) asks for one. The
+window has a menu bar: File (open a game, restart), Options (SD card folder, ROM, window size)
+and Help (controls). Choices made in the menus are saved in `ecliptic.ini` next to the executable,
+and fill in whatever the command line leaves out. Without a saved card, the card is a `card`
+folder next to the executable.
 
 Controls: arrows = analog stick / 5-way, Enter = stick press, I/L/K/J = action buttons A/B/C/D,
 Q/E = triggers, Tab = Function, Esc = Home, mouse = pen.
