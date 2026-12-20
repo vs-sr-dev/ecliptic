@@ -49,7 +49,8 @@ static void usage() {
             "  --key-start MS      first scripted key time (default 1000)\n"
             "  --key-interval MS   time between scripted keys (default 500)\n"
             "  --pen LIST          scripted pen presses START:END:X:Y (ms, native pixels),\n"
-            "                      comma-separated, e.g. \"2000:2100:395:112\"\n");
+            "                      comma-separated, e.g. \"2000:2100:395:112\"\n"
+            "  --input-log FILE    log the input the game reads and the raw gamepad stick\n");
     exit(1);
 }
 
@@ -80,6 +81,7 @@ int main(int argc, char** argv) {
         else if (s == "--key-start") g.opt.key_start = atoi(next().c_str());
         else if (s == "--key-interval") g.opt.key_interval = atoi(next().c_str());
         else if (s == "--pen") g.opt.pen = next();
+        else if (s == "--input-log") g.opt.input_log = next();
         else if (s[0] == '-') usage();
         else g.opt.prc_path = s;
     }

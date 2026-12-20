@@ -50,6 +50,7 @@ struct Options {
     std::string blocks_file;            // dump of the last executed basic blocks
     int key_start = 1000, key_interval = 500;
     std::string pen;                    // scripted pen presses START:END:X:Y,... (ms, native pixels)
+    std::string input_log;              // --input-log FILE: what the game reads, and the raw gamepad
 };
 
 struct Emu {

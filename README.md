@@ -36,9 +36,17 @@ build/ecliptic.exe GAME.prc --card CARD_DIR [--rom zodiac_1.1.rom]
 Controls: arrows = analog stick / 5-way, Enter = stick press, I/L/K/J = action buttons A/B/C/D,
 Q/E = triggers, Tab = Function, Esc = Home, mouse = pen.
 
+Gamepad (any controller SDL recognises; the first one connected is used): left stick = analog
+stick, d-pad = 5-way, L3 = stick press, Y/B/A/X (top/right/bottom/left; △/○/✕/□ on PlayStation)
+= action buttons A/B/C/D, LB or LT / RB or RT = triggers, Start = Function, Back = Home.
+
+The window title shows the frame rate: `fps` counts the distinct frames the game drew in the
+last second (0 on a still screen), `presents/s` the window refreshes.
+
 Testing options: `--headless`, `--exit-after MS`, `--screenshot FILE.bmp`,
 `--keys "R,left,A"` (`--key-start`, `--key-interval`), `--pen "START:END:X:Y,..."` (scripted pen
-presses in ms and native pixels), `--trace`, `--blocks FILE`,
+presses in ms and native pixels), `--input-log FILE` (what the game reads from the controls, and
+the raw gamepad stick), `--trace`, `--blocks FILE`,
 `--no-68k` (start the native code directly, skipping the 68k launch code).
 
 Development helpers (expect the local `games/` layout, not part of the repository):

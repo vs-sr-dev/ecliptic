@@ -150,7 +150,11 @@ HLE(EvtGetPenNative) {
 }
 HLE(EvtDequeuePenPoint) { return 1; }
 
-HLE(KeyCurrentState) { host_pump(); return g_input.keys; }
+HLE(KeyCurrentState) {
+    host_pump();
+    host_log_input("KeyCurrentState", g_input.keys, 0, 0);
+    return g_input.keys;
+}
 HLE(KeySetMask) { uint32_t old = g_key_mask; g_key_mask = a[0]; return old; }
 
 // ---- event dispatch --------------------------------------------------------------
@@ -320,6 +324,7 @@ static uint32_t fill_input(uint32_t h, uint32_t ev, uint32_t size) {
     InputQueue& q = g_inputs[h];
     q.seq++;
     for (uint32_t i = 0; i < q.fmt.size() && i * 4 < size; i++) w32(ev + i * 4, (uint32_t)input_value(q.fmt[i], q.seq));
+    host_log_input("TwInputPoll", g_input.keys, g_input.joy_x, g_input.joy_y);
     return 0;
 }
 HLE(TwInputPoll) { return fill_input(a[0], a[1], a[2]); }
