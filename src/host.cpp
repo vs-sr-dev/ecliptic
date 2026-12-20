@@ -69,6 +69,18 @@ void host_shutdown() {
     SDL_Quit();
 }
 
+void host_fatal_error(const std::string& message) {
+    if (g.opt.headless) return;
+    std::string text = "The application stopped with this error:\n\n" + message;
+    std::string missing = vfs_last_missing_file();
+    if (!missing.empty())
+        text += "\n\nThe last file it could not find:\n" + missing +
+                "\n\nCheck that the game's data folder is inside PALM\\Programs in the card folder "
+                "given with --card.";
+    if (win) SDL_HideWindow(win);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Ecliptic", text.c_str(), nullptr);
+}
+
 void host_save_screenshot(const std::string& path) {
     uint8_t* p = host_ptr(screen_addr, SCREEN_W * SCREEN_H * 2);
     if (!p) return;

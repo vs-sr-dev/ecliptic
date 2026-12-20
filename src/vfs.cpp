@@ -9,6 +9,16 @@
 
 namespace fs = std::filesystem;
 
+// The first host path tried for the last file the application failed to open (the volumes are
+// tried card first), shown when the application then stops with an error.
+static std::string g_missing_vpath, g_missing_host;
+static void note_missing(const std::string& vpath, fs::path hp) {
+    if (vpath == g_missing_vpath) return;
+    g_missing_vpath = vpath;
+    g_missing_host = hp.make_preferred().string();
+}
+std::string vfs_last_missing_file() { return g_missing_host; }
+
 // Slots and volumes as the real 1.1 ROM reports them (Frond running the ROM, issue #1).
 // ExpSlotEnumerate always lists three slots, even with no card in them:
 //   slotRef 1: left SD slot, driver 'twS2' (slot lib 2), slot number 1, volume 4
@@ -185,6 +195,7 @@ HLE(VFSFileOpen) {
         bool exists = fs::exists(hp, ec);
         if (!exists && !(mode & 0x0008)) {
             LOG("VFSFileOpen('%s'): not found (host %s)", vpath.c_str(), hp.string().c_str());
+            note_missing(vpath, hp);
             return vfsErrFileNotFound;
         }
         if (!exists) { FILE* c = fopen(hp.string().c_str(), "wb"); if (!c) return vfsErrDirectoryNotFound; fclose(c); }

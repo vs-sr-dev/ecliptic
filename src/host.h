@@ -29,5 +29,9 @@ uint32_t host_screen_addr();          // emulated address of the visible framebu
 void host_set_portrait(bool portrait);    // 320x480 framebuffer instead of 480x320
 void host_set_screen_addr(uint32_t a);
 void host_save_screenshot(const std::string& path);
+// Tells the user that the application stopped with a fatal error (a message box unless
+// headless), adding the last file it could not find on a card, if any.
+void host_fatal_error(const std::string& message);
+std::string vfs_last_missing_file();
 // --input-log: records what an input API returned to the game (only when it changes).
 void host_log_input(const char* api, uint32_t keys, int joy_x, int joy_y);

@@ -319,6 +319,7 @@ TRAP68(0xA0A7, SysUIAppSwitch) {
 TRAP68(0xA084, ErrDisplayFileLineMsg) {
     uint32_t file = p.l(); uint16_t line = p.w(); uint32_t msg = p.l();
     LOG("!! 68k ErrDisplayFileLineMsg: %s:%u: %s", rstr(file).c_str(), line, rstr(msg).c_str());
+    host_fatal_error(rstr(msg));
     g.quit = true;
     return 0;
 }

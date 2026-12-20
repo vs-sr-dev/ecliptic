@@ -293,6 +293,7 @@ HLE(DbgBreak) { LOG("[DbgBreak]"); return 0; }
 HLE(ErrDisplayFileLineMsg) {
     LOG("!! ErrDisplayFileLineMsg: %s:%u: %s", rstr(a[0]).c_str(), a[1] & 0xFFFF, rstr(a[2]).c_str());
     cpu_dump("fatal error");
+    host_fatal_error(rstr(a[2]));
     g.quit = true;
     return 0;
 }
