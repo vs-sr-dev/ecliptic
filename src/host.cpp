@@ -3,6 +3,7 @@
 #include "palmos.h"
 #include "audio.h"
 #include "winui.h"
+#include "controls.h"
 #include <SDL2/SDL.h>
 #include <algorithm>
 #include <cstring>
@@ -100,44 +101,13 @@ static void check_exit() {
     if (g.opt.exit_after_ms >= 0 && now_ms() >= (uint32_t)g.opt.exit_after_ms) request_stop("exit-after reached");
 }
 
-// Keyboard -> Zodiac controls
-//   arrows = analog stick + 5-way, Enter = stick press (select)
-//   I/L/K/J = action A (up) / B (right) / C (down) / D (left); also Z = C, X = B
-//   Q / E = left / right trigger, Tab = Function, Esc = Home
-static uint32_t key_bit(SDL_Scancode sc) {
-    switch (sc) {
-        case SDL_SCANCODE_UP: return 0x00010000;
-        case SDL_SCANCODE_DOWN: return 0x00020000;
-        case SDL_SCANCODE_LEFT: return 0x00040000;
-        case SDL_SCANCODE_RIGHT: return 0x00080000;
-        case SDL_SCANCODE_RETURN: return 0x00100000;
-        case SDL_SCANCODE_TAB: return 0x00008000;
-        case SDL_SCANCODE_ESCAPE: return 0x00800000;
-        case SDL_SCANCODE_Q: return 0x04000000;
-        case SDL_SCANCODE_E: return 0x08000000;
-        case SDL_SCANCODE_I: return 0x10000000;
-        case SDL_SCANCODE_L: case SDL_SCANCODE_X: return 0x20000000;
-        case SDL_SCANCODE_K: case SDL_SCANCODE_Z: return 0x40000000;
-        case SDL_SCANCODE_J: return 0x80000000;
-        default: return 0;
-    }
-}
-static uint32_t name_bit(const std::string& n) {
-    static const struct { const char* n; uint32_t b; } t[] = {
-        {"up", 0x00010000}, {"down", 0x00020000}, {"left", 0x00040000}, {"right", 0x00080000},
-        {"select", 0x00100000}, {"F", 0x00008000}, {"home", 0x00800000}, {"L", 0x04000000}, {"R", 0x08000000},
-        {"A", 0x10000000}, {"B", 0x20000000}, {"C", 0x40000000}, {"D", 0x80000000}};
-    for (auto& e : t) if (n == e.n) return e.b;
-    return 0;
-}
-static uint32_t g_kbd_keys = 0;
+// Keyboard and gamepad buttons -> Zodiac controls: see controls.cpp (remappable).
 static int g_mouse_down = 0;
 
-// Gamepad -> Zodiac controls (SDL GameController names, by button position)
-//   left stick = analog stick, d-pad = 5-way, L3 = stick press
-//   Y / B / A / X (top / right / bottom / left) = action A / B / C / D
-//   LB or LT = left trigger, RB or RT = right trigger, Start = Function, Back = Home
-// The button mapping follows KillBill158's desktop port.
+SDL_GameController* host_gamepad() { return g_pad; }
+
+// Gamepad: the left stick is always the analog stick; the buttons come from the bindings
+// (by default d-pad = 5-way, L3 = stick press, Y/B/A/X = action A/B/C/D by position).
 //
 // Stick: the analog value and the direction bit of an axis always come from the same state,
 // as with the keyboard. Terminator 3 reads the directions with KeyCurrentState and the analog
@@ -200,30 +170,17 @@ static uint32_t pad_read(int16_t* ax, int16_t* ay) {
     uint32_t t = now_ms();
     if (last_ms && t - last_ms < 8) { *ax = last_x; *ay = last_y; return last_keys; }
     last_ms = t;
-    auto b = [](SDL_GameControllerButton x) { return SDL_GameControllerGetButton(g_pad, x) != 0; };
     auto axis = [](SDL_GameControllerAxis x) { return std::max(-32767, (int)SDL_GameControllerGetAxis(g_pad, x)); };
-    SDL_GameControllerType type = SDL_GameControllerGetType(g_pad);
-    bool ps = type == SDL_CONTROLLER_TYPE_PS3 || type == SDL_CONTROLLER_TYPE_PS4 || type == SDL_CONTROLLER_TYPE_PS5;
     int raw_x = axis(SDL_CONTROLLER_AXIS_LEFTX), raw_y = axis(SDL_CONTROLLER_AXIS_LEFTY);
     log_pad_raw(raw_x, raw_y);
     int x = stick_axis(raw_x, &on_x), y = stick_axis(raw_y, &on_y);
-    bool up = b(SDL_CONTROLLER_BUTTON_DPAD_UP), down = b(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
-    bool left = b(SDL_CONTROLLER_BUTTON_DPAD_LEFT), right = b(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
-    uint32_t k = 0;
-    if (up || y < 0) k |= 0x00010000;
-    if (down || y > 0) k |= 0x00020000;
-    if (left || x < 0) k |= 0x00040000;
-    if (right || x > 0) k |= 0x00080000;
-    if (b(SDL_CONTROLLER_BUTTON_LEFTSTICK)) k |= 0x00100000;
-    if (b(SDL_CONTROLLER_BUTTON_START)) k |= 0x00008000;
-    if (b(SDL_CONTROLLER_BUTTON_BACK) || (ps && b(SDL_CONTROLLER_BUTTON_GUIDE))) k |= 0x00800000;
-    if (b(SDL_CONTROLLER_BUTTON_LEFTSHOULDER) || axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 7700) k |= 0x04000000;
-    if (b(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) || axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 7700) k |= 0x08000000;
-    if (b(SDL_CONTROLLER_BUTTON_Y)) k |= 0x10000000;
-    if (b(SDL_CONTROLLER_BUTTON_B)) k |= 0x20000000;
-    if (b(SDL_CONTROLLER_BUTTON_A)) k |= 0x40000000;
-    if (b(SDL_CONTROLLER_BUTTON_X)) k |= 0x80000000;
-    if (!(up || down || left || right)) { *ax = (int16_t)x; *ay = (int16_t)y; }   // d-pad: full deflection
+    uint32_t k = controls::from_pad(g_pad);
+    bool buttons_steer = k & 0x000F0000;   // a direction from buttons (the d-pad): full deflection
+    if (y < 0) k |= 0x00010000;
+    if (y > 0) k |= 0x00020000;
+    if (x < 0) k |= 0x00040000;
+    if (x > 0) k |= 0x00080000;
+    if (!buttons_steer) { *ax = (int16_t)x; *ay = (int16_t)y; }
     last_x = *ax;
     last_y = *ay;
     last_keys = k;
@@ -247,7 +204,7 @@ static uint32_t scripted_keys() {
             while (r <= tok.size()) {
                 size_t s2 = tok.find('+', r);
                 if (s2 == std::string::npos) s2 = tok.size();
-                bits |= name_bit(tok.substr(r, s2 - r));
+                bits |= controls::action_bit(tok.substr(r, s2 - r));
                 r = s2 + 1;
             }
             seq.push_back(bits);
@@ -297,8 +254,6 @@ bool host_pump() {
                 audio::silence();
                 request_stop("window closed");
                 break;
-            case SDL_KEYDOWN: if (!e.key.repeat) g_kbd_keys |= key_bit(e.key.keysym.scancode); break;
-            case SDL_KEYUP: g_kbd_keys &= ~key_bit(e.key.keysym.scancode); break;
             case SDL_MOUSEBUTTONDOWN: if (e.button.button == SDL_BUTTON_LEFT) g_mouse_down = 1; break;
             case SDL_MOUSEBUTTONUP: if (e.button.button == SDL_BUTTON_LEFT) g_mouse_down = 0; break;
             case SDL_CONTROLLERDEVICEADDED: pad_open_first(); break;
@@ -325,7 +280,10 @@ bool host_pump() {
         if (scripted_pen(&sx, &sy)) { g_input.pen_x = sx; g_input.pen_y = sy; g_input.pen_down = true; }
     }
     int16_t pad_x, pad_y;
-    g_input.keys = g_kbd_keys | scripted_keys() | pad_read(&pad_x, &pad_y);
+    // SDL keeps the keyboard state and clears it when the window loses focus (menus, dialogs).
+    int nkeys = 0;
+    const uint8_t* kbd = SDL_GetKeyboardState(&nkeys);
+    g_input.keys = controls::from_keyboard(kbd, nkeys) | scripted_keys() | pad_read(&pad_x, &pad_y);
     uint32_t k = g_input.keys;
     if (pad_x || pad_y) {   // the analog stick is held: pass its position through
         g_input.joy_x = pad_x;

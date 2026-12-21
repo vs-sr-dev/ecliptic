@@ -42,12 +42,18 @@ and Help (controls). Choices made in the menus are saved in `ecliptic.ini` next 
 and fill in whatever the command line leaves out. Without a saved card, the card is a `card`
 folder next to the executable.
 
-Controls: arrows = analog stick / 5-way, Enter = stick press, I/L/K/J = action buttons A/B/C/D,
-Q/E = triggers, Tab = Function, Esc = Home, mouse = pen.
+Controls: arrows or WASD = analog stick / 5-way, Enter = stick press, I/L/K/J = action buttons
+A/B/C/D (also X = B, Z = C), Q/E = triggers, Tab = Function, Esc = Home, mouse = pen.
 
 Gamepad (any controller SDL recognises; the first one connected is used): left stick = analog
 stick, d-pad = 5-way, L3 = stick press, Y/B/A/X (top/right/bottom/left; △/○/✕/□ on PlayStation)
 = action buttons A/B/C/D, LB or LT / RB or RT = triggers, Start = Function, Back = Home.
+
+Every control takes two keys and two gamepad buttons, which can be changed in Options > Controls
+(click a box, then press the key or button; right-click clears it). Only the changes from the
+defaults are saved in `ecliptic.ini`, as `key.<control>`, `key.<control>.alt`, `pad.<control>` and
+`pad.<control>.alt`, with SDL's names (for example `key.C=P`, `pad.L=leftshoulder`); the controls
+are `up down left right select A B C D L R F home`. The left stick always drives the analog stick.
 
 The window title shows the frame rate: `fps` counts the distinct frames the game drew in the
 last second (0 on a still screen), `presents/s` the window refreshes.

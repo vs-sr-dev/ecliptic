@@ -34,5 +34,7 @@ void host_save_screenshot(const std::string& path);
 // headless), adding the last file it could not find on a card, if any.
 void host_fatal_error(const std::string& message);
 std::string vfs_last_missing_file();
+// The gamepad in use (the first one connected), or null.
+struct _SDL_GameController* host_gamepad();
 // --input-log: records what an input API returned to the game (only when it changes).
 void host_log_input(const char* api, uint32_t keys, int joy_x, int joy_y);
