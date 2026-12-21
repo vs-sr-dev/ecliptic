@@ -2,9 +2,11 @@
 #include "gfx.h"
 #include "palmos.h"
 #include <SDL2/SDL.h>
-#include <turbojpeg.h>
+#include <csetjmp>
+#include <cstdio>
 #include <map>
 #include <vector>
+#include <jpeglib.h>
 
 constexpr uint32_t twJpgErrorBase = 0x7000 + 0x300;
 constexpr uint32_t twJpgErrorNullPointer = twJpgErrorBase + 1, twJpgErrorBadImage = twJpgErrorBase + 4,
@@ -65,20 +67,46 @@ static uint32_t render(SDL_Surface* s, int w, int h, bool aa, int fmt) {
     return out;
 }
 
+// libjpeg reports fatal errors through error_exit, which must not return: jump back to decode_rgb24.
+struct JpegError {
+    jpeg_error_mgr mgr;
+    jmp_buf jump;
+};
+static void jpeg_fail(j_common_ptr cinfo) { longjmp(((JpegError*)cinfo->err)->jump, 1); }
+
+// Same settings as TurboJPEG's tjDecompress2(TJPF_RGB, TJFLAG_ACCURATEDCT): islow DCT, fancy upsampling.
 static SDL_Surface* decode_rgb24(const std::vector<uint8_t>& data) {
-    tjhandle tj = tjInitDecompress();
-    if (!tj) return nullptr;
-    int w = 0, h = 0, sub = 0, cs = 0;
-    SDL_Surface* rgb = nullptr;
-    if (tjDecompressHeader3(tj, data.data(), (unsigned long)data.size(), &w, &h, &sub, &cs) == 0)
-        rgb = SDL_CreateRGBSurfaceWithFormat(0, w, h, 24, SDL_PIXELFORMAT_RGB24);
-    if (rgb && tjDecompress2(tj, data.data(), (unsigned long)data.size(), (uint8_t*)rgb->pixels, w, rgb->pitch, h,
-                             TJPF_RGB, TJFLAG_ACCURATEDCT) != 0) {
-        LOG("TwJpgOpenImage: decode failed (%zu bytes): %s", data.size(), tjGetErrorStr2(tj));
+    jpeg_decompress_struct cinfo;
+    JpegError err;
+    cinfo.err = jpeg_std_error(&err.mgr);
+    err.mgr.error_exit = jpeg_fail;
+    SDL_Surface* volatile rgb = nullptr;
+    if (setjmp(err.jump)) {
+        char msg[JMSG_LENGTH_MAX];
+        err.mgr.format_message((j_common_ptr)&cinfo, msg);
+        LOG("TwJpgOpenImage: decode failed (%zu bytes): %s", data.size(), msg);
+        jpeg_destroy_decompress(&cinfo);
         SDL_FreeSurface(rgb);
-        rgb = nullptr;
+        return nullptr;
     }
-    tjDestroy(tj);
+    jpeg_create_decompress(&cinfo);
+    jpeg_mem_src(&cinfo, data.data(), (unsigned long)data.size());
+    jpeg_read_header(&cinfo, TRUE);
+    cinfo.out_color_space = JCS_RGB;
+    cinfo.dct_method = JDCT_ISLOW;
+    jpeg_start_decompress(&cinfo);
+    rgb = SDL_CreateRGBSurfaceWithFormat(0, (int)cinfo.output_width, (int)cinfo.output_height, 24,
+                                         SDL_PIXELFORMAT_RGB24);
+    if (!rgb) {
+        jpeg_destroy_decompress(&cinfo);
+        return nullptr;
+    }
+    while (cinfo.output_scanline < cinfo.output_height) {
+        JSAMPROW row = (uint8_t*)rgb->pixels + cinfo.output_scanline * rgb->pitch;
+        jpeg_read_scanlines(&cinfo, &row, 1);
+    }
+    jpeg_finish_decompress(&cinfo);
+    jpeg_destroy_decompress(&cinfo);
     return rgb;
 }
 
