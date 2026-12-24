@@ -53,18 +53,38 @@ void host_load_ram_dir(const std::string& dir) {
     }
 }
 
+// Some systems have no usable 3D acceleration (virtual machines, old Windows versions): SDL's
+// software renderer draws the same picture there.
+static bool create_renderer() {
+    for (Uint32 flags : {SDL_RENDERER_ACCELERATED, SDL_RENDERER_SOFTWARE}) {
+        const char* kind = flags == SDL_RENDERER_ACCELERATED ? "accelerated" : "software";
+        ren = SDL_CreateRenderer(win, -1, flags);
+        if (ren) tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, SCREEN_W, SCREEN_H);
+        if (tex) {
+            SDL_RendererInfo info{};
+            SDL_GetRendererInfo(ren, &info);
+            LOG("video: %s renderer", info.name ? info.name : kind);
+            SDL_RenderSetLogicalSize(ren, SCREEN_W, SCREEN_H);
+            return true;
+        }
+        LOG("video: no %s renderer: %s", kind, SDL_GetError());
+        if (ren) SDL_DestroyRenderer(ren);
+        ren = nullptr;
+    }
+    return false;
+}
+
 void host_init() {
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
     if (SDL_Init(SDL_INIT_TIMER | SDL_INIT_EVENTS | (g.opt.headless ? 0 : SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER)) != 0) {
         LOG("SDL_Init: %s", SDL_GetError());
+        host_show_error(std::string("Could not start SDL:\n\n") + SDL_GetError());
         return;
     }
     if (g.opt.headless) return;
     win = SDL_CreateWindow("Ecliptic", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCREEN_W * g.opt.scale,
                            SCREEN_H * g.opt.scale, SDL_WINDOW_RESIZABLE);
-    ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED);
-    SDL_RenderSetLogicalSize(ren, SCREEN_W, SCREEN_H);
-    tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, SCREEN_W, SCREEN_H);
+    if (!create_renderer()) host_show_error(std::string("Could not set up the display:\n\n") + SDL_GetError());
     winui_attach(win);
 }
 
@@ -77,6 +97,10 @@ void host_shutdown() {
     SDL_Quit();
 }
 
+void host_show_error(const std::string& message) {
+    if (!g.opt.headless) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Ecliptic", message.c_str(), nullptr);
+}
+
 void host_fatal_error(const std::string& message) {
     if (g.opt.headless) return;
     std::string text = "The application stopped with this error:\n\n" + message;
@@ -86,7 +110,7 @@ void host_fatal_error(const std::string& message) {
                 "\n\nCheck that the game's data folder is inside PALM\\Programs in the card folder "
                 "given with --card.";
     if (win) SDL_HideWindow(win);
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Ecliptic", text.c_str(), nullptr);
+    host_show_error(text);
 }
 
 void host_save_screenshot(const std::string& path) {

@@ -30,6 +30,8 @@ void host_set_portrait(bool portrait);    // 320x480 framebuffer instead of 480x
 void host_set_scale(int scale);          // window size = screen size * scale
 void host_set_screen_addr(uint32_t a);
 void host_save_screenshot(const std::string& path);
+// Shows a message box, unless headless. Works before host_init too.
+void host_show_error(const std::string& message);
 // Tells the user that the application stopped with a fatal error (a message box unless
 // headless), adding the last file it could not find on a card, if any.
 void host_fatal_error(const std::string& message);

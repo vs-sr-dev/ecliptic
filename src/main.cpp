@@ -113,7 +113,11 @@ int main(int argc, char** argv) {
         if (!ok) LOG("warning: no Zodiac ROM found (use --rom); system resources and some DRM checks unavailable");
     }
     Db* app = dm::load_file(g.opt.prc_path, false);
-    if (!app) { LOG("cannot load %s", g.opt.prc_path.c_str()); return 1; }
+    if (!app) {
+        LOG("cannot load %s", g.opt.prc_path.c_str());
+        host_show_error("Could not load this file as a Palm OS application:\n\n" + g.opt.prc_path);
+        return 1;
+    }
     for (auto& f : installs) if (!dm::load_file(f, false)) LOG("cannot load %s", f.c_str());
     host_load_ram_dir(ram_dir);
     dm::set_app_db(app);
@@ -123,6 +127,10 @@ int main(int argc, char** argv) {
     const bool native = tna::has_native_code(app, 1);
     if (!native && (!palm68k || g.opt.no68k)) {
         LOG("not a Tapwave Native Application (no ARMC/ARMZ #1); --experimental-palm68k runs classic 68k apps");
+        host_show_error("This is not a Zodiac game:\n\n" + g.opt.prc_path +
+                        "\n\nIt has no Tapwave native code, so it is probably a classic Palm OS application. "
+                        "Support for those is experimental: start Ecliptic from the command line with "
+                        "--experimental-palm68k to try it.");
         return 1;
     }
 
